@@ -3,11 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#8e2c3c" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<meta name="theme-color" content="#9b2d30" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="preload" href="/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="/styles.css" />
 <title>Submit answers · Thanksgiving Jeopardy</title>
 </head>
@@ -43,7 +41,7 @@
 
   <section id="step-done" class="hidden">
     <div class="card center" style="margin-top:12px">
-      <div style="font-size:2rem" aria-hidden="true">🥧</div>
+      <div class="done-art" id="done-art"></div>
       <h1>You're all set</h1>
       <p class="muted" id="done-note"></p>
       <div class="row" style="justify-content:center">
@@ -56,7 +54,7 @@
 </main>
 
 <script type="module">
-  import { api, getConfig, renderTopbar, requireFamily, $, $$, esc, toast, wordCount } from "/js/app.js";
+  import { api, getConfig, renderTopbar, requireFamily, $, $$, esc, toast, wordCount, icon, catIcon, leafBurst } from "/js/app.js";
 
   renderTopbar();
   const [family, config] = await Promise.all([requireFamily(), getConfig()]);
@@ -70,7 +68,7 @@
   const loadDraft = () => { try { return JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch { return null; } };
   const clearDraft = () => { try { localStorage.removeItem(draftKey()); } catch {} };
 
-  $("#rules").textContent = `Add ${L.minPerCategory} to ${L.maxPerCategory} answers in each category, about ${L.targetWordsMin} to ${L.targetWordsMax} words each.`;
+  $("#rules").innerHTML = `Add ${L.minPerCategory} to ${L.maxPerCategory} answers in each category, about ${L.targetWordsMin} to ${L.targetWordsMax} words each. <b>One thing per box</b>: tap "Add another" for the next one.`;
 
   function show(id) {
     for (const s of ["step-name", "step-entries", "step-done"]) $("#" + s).classList.toggle("hidden", s !== id);
@@ -99,9 +97,12 @@
 
   $("#change-name").addEventListener("click", () => show("step-name"));
 
+  // A box that reads like a list: line breaks, semicolons, bullets, or three or more comma-separated bits.
+  const looksLikeList = (t) => /\n|;|•/.test(t.trim()) || (t.match(/,/g) || []).length >= 2;
   function metaFor(text) {
     const n = wordCount(text);
     if (!n) return { cls: "", label: "" };
+    if (looksLikeList(text)) return { cls: "warn-list", label: "One thing per box. We'll split this up." };
     if (n > L.hardWordsMax) return { cls: "over", label: `${n} words, too long` };
     if (n < L.hardWordsMin) return { cls: "over", label: `${n} word, add a little more` };
     if (n >= L.targetWordsMin && n <= L.targetWordsMax) return { cls: "good", label: `${n} words` };
@@ -120,10 +121,10 @@
   }
 
   function renderCats() {
-    $("#cats").innerHTML = cats.map((c) => `
+    $("#cats").innerHTML = cats.map((c, i) => `
       <section class="card cat-card" data-cat="${c.id}">
-        <h3><span>${esc(c.label)}</span> <span class="badge" data-badge></span></h3>
-        ${c.prompt ? `<p class="muted small" style="margin:0">${esc(c.prompt)}</p>` : ""}
+        <h3><span class="cat-title">${icon(catIcon(c.label, i), { cls: "cat-icon" })}<span>${esc(c.label)}</span></span> <span class="badge" data-badge></span></h3>
+        ${c.prompt ? `<p class="muted small" style="margin:0">${esc(c.prompt)} <span class="one-hint">One per box.</span></p>` : ""}
         <div data-entries></div>
         <p class="error hidden" data-error></p>
         <button class="btn ghost small" type="button" data-add>+ Add another</button>
@@ -137,7 +138,7 @@
     const list = state[c.id];
     $("[data-entries]", card).innerHTML = list.map((t, i) => `
       <div class="entry">
-        <textarea rows="2" maxlength="${L.maxChars}" data-i="${i}" placeholder="${i === 0 && c.example ? "e.g. " + esc(c.example) : ""}" aria-label="${esc(c.label)} answer ${i + 1}">${esc(t)}</textarea>
+        <textarea rows="2" maxlength="${L.maxChars}" data-i="${i}" placeholder="${i === 0 && c.example ? "e.g. " + esc(c.example) : "One more thing, in its own box"}" aria-label="${esc(c.label)} answer ${i + 1}">${esc(t)}</textarea>
         ${list.length > L.minPerCategory ? `<button class="remove" type="button" data-remove="${i}" aria-label="Remove">×</button>` : ""}
         <div class="entry-meta"><span></span><span data-meta="${i}" class="${metaFor(t).cls}">${metaFor(t).label}</span></div>
       </div>`).join("");
@@ -200,6 +201,8 @@
       clearDraft();
       renderSummary(res);
       show("step-done");
+      $("#done-art").innerHTML = icon("pie");
+      leafBurst(22);
     } catch (err) {
       $("#form-error").textContent = err.message;
       $("#form-error").classList.remove("hidden");
@@ -223,7 +226,13 @@
     $("#done-note").textContent = res.cleanedByAI
       ? "We tidied your answers into clues. Here's how they'll look on the board."
       : "Here's how your answers will look on the board.";
-    $("#summary").innerHTML = cats.map((c) => `
+    const catName = (id) => cats.find((c) => c.id === Number(id))?.label || "";
+    const notes = (res.splits || []).map((s) => `<li>In ${esc(catName(s.category_id))}, "${esc(s.from)}" became ${s.into.length} answers.</li>`);
+    for (const [id, n] of Object.entries(res.dropped || {})) {
+      notes.push(`<li>${esc(catName(id))} had more than ${L.maxPerCategory} after splitting, so the last ${n} ${n === 1 ? "was" : "were"} left out. Edit to swap one in.</li>`);
+    }
+    const splitNote = notes.length ? `<section class="card tight split-note"><h3>One thing per box</h3><ul>${notes.join("")}</ul></section>` : "";
+    $("#summary").innerHTML = splitNote + cats.map((c) => `
       <section class="card tight">
         <h3>${esc(c.label)}</h3>
         ${(res.entries[c.id] || []).map((e) => `<div class="cleaned">${esc(e.clue)}</div>`).join("")}

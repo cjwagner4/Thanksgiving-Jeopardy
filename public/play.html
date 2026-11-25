@@ -3,11 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#8e2c3c" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<meta name="theme-color" content="#9b2d30" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="preload" href="/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="/styles.css" />
 <title>Game · Thanksgiving Jeopardy</title>
 </head>
@@ -15,7 +13,6 @@
 <main class="wrap wide">
   <div id="scoreboard" class="scoreboard"></div>
   <div id="turn" class="turn-banner"></div>
-  <div id="tabs" class="cat-tabs" role="tablist" aria-label="Categories"></div>
   <div id="board" class="board"></div>
   <section id="finished" class="winner hidden"></section>
 
@@ -37,7 +34,7 @@
 </div>
 
 <script type="module">
-  import { api, renderTopbar, requireFamily, $, $$, esc, toast } from "/js/app.js";
+  import { api, renderTopbar, requireFamily, $, $$, esc, toast, icon, catIcon, leafBurst, fallingLeaves } from "/js/app.js";
 
   renderTopbar();
   await requireFamily();
@@ -45,8 +42,8 @@
   if (!gameId) location.href = "/host";
 
   let S = null; // game state from the server
-  let tab = 0; // phone: which category is showing
   let open = null; // { clueId, teamId, last }
+  let celebrated = false; // the win confetti plays once per visit
 
   const teamById = (id) => S.teams.find((t) => t.id === id);
   const clueById = (id) => S.clues.find((c) => c.id === id);
@@ -64,10 +61,18 @@
     $("#finished").classList.toggle("hidden", !done);
     $("#turn").classList.toggle("hidden", done);
     if (done) renderFinished();
+    if (done && !celebrated) {
+      celebrated = true;
+      leafBurst(44);
+      fallingLeaves(26, { duration: 10000 });
+    }
     renderBoard(done);
   }
 
   function renderScores() {
+    $("#scoreboard").dataset.teams = S.teams.length;
+    $("#scoreboard").style.setProperty("--teams", S.teams.length);
+    $("#scoreboard").classList.toggle("many", S.teams.length > 4);
     $("#scoreboard").innerHTML = S.teams.map((t) => `
       <div class="score ${t.id === S.game.currentTeamId && S.game.status !== "finished" ? "turn" : ""}" style="border-left:6px solid ${t.color}">
         ${t.id === S.game.currentTeamId && S.game.status !== "finished" ? `<span class="turn-tag">Picking</span>` : ""}
@@ -114,35 +119,61 @@
     board.style.gridTemplateColumns = `repeat(${cats.length}, minmax(0, 1fr))`;
     const cur = S.game.currentTeamId;
 
-    // Phone tabs show how many clues are left in each category.
-    if (tab >= cats.length) tab = 0;
-    $("#tabs").innerHTML = cats.map((c, i) => {
-      const left = S.clues.filter((x) => x.col === i && !x.used).length;
-      return `<button type="button" role="tab" data-tab="${i}" class="${i === tab ? "on" : ""}">${esc(c)}<span class="left">${left}</span></button>`;
-    }).join("");
-
-    let html = cats.map((c) => `<div class="head">${esc(c)}</div>`).join("");
+    board.dataset.cols = cats.length;
+    board.dataset.rows = S.game.rows;
+    board.style.setProperty("--rows", S.game.rows);
+    let html = cats.map((c, i) => `<div class="head">${icon(catIcon(c, i), { cls: "head-icon" })}<span>${esc(c).split(" ").map(softBreak).join(" ")}</span></div>`).join("");
     for (let r = 0; r < S.game.rows; r++) {
       for (let col = 0; col < cats.length; col++) {
         const clue = S.clues.find((x) => x.col === col && x.row === r);
         if (!clue) { html += `<div></div>`; continue; }
         const locked = !clue.used && clue.lockedTeamId === cur;
         const inProgress = !clue.used && clue.attempts.length > 0;
-        const cls = ["cell", col === tab ? "show" : "", clue.used ? "used" : "", locked && !done ? "locked" : ""].join(" ");
+        const cls = ["cell", clue.used ? "used" : "", locked && !done ? "locked" : ""].join(" ");
         const disabled = (clue.used && !done) || (locked && !inProgress && !done) ? "disabled" : "";
         const label = clue.used ? (done ? "↺" : "") : clue.value;
         html += `<button class="${cls}" data-clue="${clue.id}" ${disabled} aria-label="${esc(cats[col])} for ${clue.value}${locked ? ", can't pick" : ""}">${label}</button>`;
       }
     }
     board.innerHTML = html;
+    fitBoard();
   }
 
-  $("#tabs").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-tab]");
-    if (!b) return;
-    tab = Number(b.dataset.tab);
-    renderBoard(S.game.status === "finished");
-  });
+  // Offer a break point inside long words ("Thanks-giving") so narrow headers don't spill.
+  function softBreak(word) {
+    if (word.length < 9) return word;
+    const suffix = ["giving", "tion", "sion", "ment", "ness", "ward", "ing", "ful"].find((x) => word.toLowerCase().endsWith(x) && word.length - x.length >= 3);
+    if (suffix) return word.slice(0, word.length - suffix.length) + "&shy;" + word.slice(word.length - suffix.length);
+    const v = (ch) => /[aeiouy]/i.test(ch);
+    let best = -1;
+    for (let i = 3; i <= word.length - 3; i++) {
+      if (v(word[i - 1]) && !v(word[i]) && v(word[i + 1] || "") && (best < 0 || Math.abs(i - word.length / 2) < Math.abs(best - word.length / 2))) best = i;
+    }
+    return best > 0 ? word.slice(0, best) + "&shy;" + word.slice(best) : word;
+  }
+
+  // Keep every header inside its column, and on big screens size the tiles so the whole board fits.
+  function fitBoard() {
+    const board = $("#board");
+    board.style.removeProperty("--cell-h");
+    board.querySelectorAll(".head span").forEach((sp) => {
+      sp.style.fontSize = "";
+      let size = parseFloat(getComputedStyle(sp).fontSize);
+      while (sp.scrollWidth > sp.clientWidth + 1 && size > 7) { size -= 0.5; sp.style.fontSize = size + "px"; }
+    });
+    if (innerWidth >= 1100) {
+      const head = board.querySelector(".head");
+      const top = board.getBoundingClientRect().top + scrollY;
+      const gap = parseFloat(getComputedStyle(board).rowGap) || 8;
+      const spare = innerHeight - top - (head ? head.offsetHeight : 80) - 40;
+      const h = Math.floor(spare / S.game.rows - gap);
+      board.style.setProperty("--cell-h", Math.max(38, Math.min(84, h)) + "px");
+    }
+    const cell = board.querySelector(".cell");
+    board.classList.toggle("short", !!cell && cell.offsetHeight < 56);
+  }
+  let fitTimer;
+  addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => S && fitBoard(), 120); });
 
   $("#board").addEventListener("click", (e) => {
     const b = e.target.closest("[data-clue]");
@@ -172,7 +203,7 @@
     if (clue.used) {
       const won = clue.attempts.find((a) => a.correct);
       body = `
-        <div class="answer-box">
+        <div class="answer-box ${won ? "win" : "reveal"}">
           <div>${won ? `${esc(teamById(won.teamId)?.name)} got it! +${clue.value}` : "Nobody got it. It was"}</div>
           <div class="name">${esc(clue.answer)}</div>
         </div>
@@ -183,7 +214,7 @@
       const already = new Set(clue.attempts.map((a) => a.guessPlayerId));
       const choices = S.players.filter((p) => p.teamId !== open.teamId);
       body = `
-        ${open.last && !open.last.correct ? `<div class="answer-box">Not ${esc(open.last.guessName)}.</div>` : ""}
+        ${open.last && !open.last.correct ? `<div class="answer-box miss">Not ${esc(open.last.guessName)}.</div>` : ""}
         <div class="whose-turn"><span class="team-swatch" style="background:${team.color}"></span> ${esc(team.name)}, who wrote this?</div>
         <div class="guess-grid">
           ${choices.map((p) => `<button type="button" data-guess="${p.id}" ${already.has(p.id) ? "disabled" : ""}>${esc(p.name)}</button>`).join("")}
@@ -197,7 +228,7 @@
       const steal = stealTeams(clue);
       const last = clue.attempts[clue.attempts.length - 1];
       body = `
-        <div class="answer-box">Not ${esc(last?.guessName)}${last?.delta ? ` (${last.delta})` : ""}.</div>
+        <div class="answer-box miss">Not ${esc(last?.guessName)}${last?.delta ? ` (${last.delta})` : ""}.</div>
         <div class="whose-turn">Want to steal?</div>
         <div class="guess-grid">
           ${steal.map((t) => `<button type="button" data-steal="${t.id}" style="background:${t.color}">${esc(t.name)}</button>`).join("")}
@@ -206,12 +237,19 @@
         <div class="clue-actions"><button class="btn secondary" data-act="reveal" type="button">Nobody, reveal it</button></div>`;
     }
 
-    $("#clue-card").innerHTML = `
-      <div class="clue-top"><span>${esc(cat)}</span><span class="val">${clue.value}</span></div>
+    const card = $("#clue-card");
+    const opening = $("#overlay").classList.contains("hidden");
+    card.innerHTML = `
+      <div class="clue-top"><span class="clue-cat">${icon(catIcon(cat, clue.col))}${esc(cat)}</span><span class="val">${clue.value}</span></div>
       <div class="clue-text" id="clue-text">${esc(clue.text)}</div>
       <div class="clue-q">Who said it?</div>
       ${body}`;
     $("#overlay").classList.remove("hidden");
+    if (opening) {
+      card.classList.remove("pop");
+      void card.offsetWidth; // restart the entrance animation
+      card.classList.add("pop");
+    }
   }
 
   function openReview(clue) {
@@ -242,6 +280,7 @@
         open.teamId = null;
         renderScores();
         renderClue();
+        if (open.last?.correct) leafBurst();
       } else if (steal) {
         open.teamId = Number(steal.dataset.steal);
         renderClue();
@@ -271,7 +310,7 @@
     const winners = sorted.filter((t) => t.score === top);
     const left = S.clues.filter((c) => !c.used).length;
     $("#finished").innerHTML = `
-      <div style="font-size:2.4rem" aria-hidden="true">🏆</div>
+      <div class="winner-art">${icon("turkey")}</div>
       <h1>${winners.length > 1 ? "It's a tie!" : `${esc(winners[0].name)} win!`}</h1>
       <p>${sorted.map((t) => `${esc(t.name)} ${t.score}`).join(" · ")}</p>
       ${left ? `<p class="small" style="color:#cdb99c">${left} clue${left === 1 ? "" : "s"} weren't played. They'll show up first next time.</p>` : ""}

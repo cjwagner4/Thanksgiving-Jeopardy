@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { query, withTransaction, migrate } from "./db.js";
 import { seedOnStartupIfAsked } from "./seed.js";
 import { DEFAULT_CATEGORIES, LIMITS, TEAM_PRESETS, AI_PRICING, wordCount } from "./config.js";
-import { normalizeEntries, normalizationEnabled } from "./normalize.js";
+import { heuristicSplit, normalizeEntries, normalizationEnabled } from "./normalize.js";
 import { generateBoard, canTeamPlay, nextTeamId, firstTeamId } from "./board.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -331,15 +331,18 @@ function validateEntries(body, cats) {
   for (const cat of cats) {
     const key = cat.id;
     const raw = Array.isArray(body?.entries?.[key]) ? body.entries[key] : [];
-    const items = raw.map((t) => String(t || "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    // Keep line breaks for now: they tell the splitter where one thing ends and the next begins.
+    const items = raw
+      .map((t) => String(t || "").split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n"))
+      .filter(Boolean);
     if (items.length < LIMITS.minPerCategory) {
       errors[key] = `Add at least ${LIMITS.minPerCategory}.`;
     } else if (items.length > LIMITS.maxPerCategory) {
       errors[key] = `No more than ${LIMITS.maxPerCategory}.`;
     } else {
       for (const t of items) {
-        const wc = wordCount(t);
-        if (wc < LIMITS.hardWordsMin) errors[key] = `Use at least ${LIMITS.hardWordsMin} words per answer.`;
+        const wc = Math.max(...heuristicSplit(t).map(wordCount));
+        if (wordCount(t) < LIMITS.hardWordsMin) errors[key] = `Use at least ${LIMITS.hardWordsMin} words per answer.`;
         else if (wc > LIMITS.hardWordsMax || t.length > LIMITS.maxChars)
           errors[key] = `Keep each answer under ${LIMITS.hardWordsMax} words.`;
       }
@@ -369,9 +372,31 @@ app.post("/api/submissions", family, async (req, res) => {
     keep = new Map(rows.map((r) => [`${r.category_id}\u0000${r.raw_text}`, r]));
   }
   const fresh = list.filter((e) => !keep.has(`${e.category_id}\u0000${e.text}`));
-  const { clues, usedModel, call } = await normalizeEntries(name, fresh);
+  const { results, usedModel, call } = await normalizeEntries(name, fresh);
   if (call) await logAiCall(req.family, name, call);
-  const cleanedFor = new Map(fresh.map((e, i) => [e, clues[i]]));
+  const partsFor = new Map(fresh.map((e, i) => [e, results[i].parts]));
+
+  // One thing per box: an answer that held several things becomes several answers in the same category,
+  // up to the category's limit. Kept answers stay as they are.
+  const final = [];
+  const splits = [];
+  const dropped = {};
+  for (const cat of cats) {
+    const seenText = new Set();
+    const out = [];
+    for (const e of list.filter((x) => x.category_id === cat.id)) {
+      const parts = keep.has(`${e.category_id}\u0000${e.text}`) ? [{ text: e.text, keep: true }] : partsFor.get(e);
+      if (parts.length > 1) splits.push({ category_id: cat.id, from: e.text, into: parts.map((p) => p.text) });
+      for (const p of parts) {
+        const k = p.text.toLowerCase();
+        if (seenText.has(k)) continue;
+        seenText.add(k);
+        out.push({ category_id: cat.id, text: p.text, clue: p.clue, keep: Boolean(p.keep) });
+      }
+    }
+    if (out.length > LIMITS.maxPerCategory) dropped[cat.id] = out.length - LIMITS.maxPerCategory;
+    out.slice(0, LIMITS.maxPerCategory).forEach((x, position) => final.push({ ...x, position }));
+  }
 
   const result = await withTransaction(async (db) => {
     let playerId;
@@ -387,7 +412,7 @@ app.post("/api/submissions", family, async (req, res) => {
     }
 
     const keptIds = [];
-    for (const e of list) {
+    for (const e of final.filter((x) => x.keep)) {
       const k = `${e.category_id}\u0000${e.text}`;
       const old = keep.get(k);
       if (old) {
@@ -397,16 +422,16 @@ app.post("/api/submissions", family, async (req, res) => {
       }
     }
     await db.query("DELETE FROM submissions WHERE player_id = $1 AND NOT (id = ANY($2::int[]))", [playerId, keptIds]);
-    for (const e of fresh) {
+    for (const e of final.filter((x) => !x.keep)) {
       await db.query(
         "INSERT INTO submissions (player_id, category_id, raw_text, clue_text, position) VALUES ($1, $2, $3, $4, $5)",
-        [playerId, e.category_id, e.text, cleanedFor.get(e), e.position]
+        [playerId, e.category_id, e.text, e.clue, e.position]
       );
     }
     return { playerId, entries: await entriesFor(playerId, db) };
   });
 
-  res.status(201).json({ player: { id: result.playerId, name }, entries: result.entries, cleanedByAI: usedModel });
+  res.status(201).json({ player: { id: result.playerId, name }, entries: result.entries, cleanedByAI: usedModel, splits, dropped });
 });
 
 app.delete("/api/players/:id", family, async (req, res) => {

@@ -34,8 +34,25 @@ export function basicClean(text) {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
 }
 
+/**
+ * Without the model, split only on unambiguous list markers: line breaks, semicolons, bullets and numbered items.
+ * Commas and "and" are left alone ("mac and cheese" is one thing).
+ */
+export function heuristicSplit(text) {
+  const parts = String(text || "")
+    .split(/\r?\n|;|\s[•·]\s|^\s*[•·*-]\s|\s+(?=\d+[.)]\s)/m)
+    .map((p) => p.replace(/^\s*(?:[•·*-]|\d+[.)])\s*/, "").trim())
+    .filter((p) => p && p.split(/\s+/).length >= LIMITS.hardWordsMin);
+  return parts.length > 1 ? parts : [String(text || "").replace(/\s+/g, " ").trim()];
+}
+
 const ResultSchema = z.object({
-  clues: z.array(z.object({ id: z.number(), clue: z.string() })),
+  items: z.array(
+    z.object({
+      id: z.number(),
+      parts: z.array(z.object({ answer: z.string(), clue: z.string() })),
+    })
+  ),
 });
 
 const SYSTEM = `You tidy up short answers that family members typed into a Thanksgiving party game.
@@ -49,20 +66,29 @@ Rewrite each answer so it reads cleanly on a game board:
 - Keep the meaning and the fun. Never add facts, jokes or details that aren't in the original.
 - If an answer is offensive, keep its meaning but make it family friendly.
 
-Return one clue per input id, using the same ids.`;
+Each box is meant to hold ONE thing. If an answer clearly lists several separate things
+("my health, my kids, and coffee"; "the parade; football; pie"), split it into one part per thing.
+Do not split a single idea that happens to contain "and" or a comma ("mac and cheese", "family coming home safe and sound").
+For each part, return:
+- answer: that one thing in the writer's own words (lightly fixed, still first person)
+- clue: the cleaned, third-person clue for it
+Most answers have exactly one part. Return every input id, using the same ids.`;
 
 /**
- * Normalize a player's entries.
+ * Normalize a player's entries, splitting any entry that holds several things.
  * @param {string} playerName
  * @param {{label: string, text: string}[]} entries  label is the category name
- * @returns {Promise<{clues: string[], usedModel: boolean, call: object|null}>}
- *   call describes the attempt for the AI usage log (null when there was nothing to clean).
+ * @returns {Promise<{results: {parts: {text: string, clue: string}[]}[], usedModel: boolean, call: object|null}>}
+ *   One result per entry, each with one or more parts. call describes the attempt for the AI usage log
+ *   (null when there was nothing to clean).
  */
 export async function normalizeEntries(playerName, entries) {
-  const fallback = entries.map((e) => basicClean(hideName(e.text, playerName)));
-  if (entries.length === 0) return { clues: fallback, usedModel: false, call: null };
+  const fallback = entries.map((e) => ({
+    parts: heuristicSplit(e.text).map((text) => ({ text, clue: basicClean(hideName(text, playerName)) })),
+  }));
+  if (entries.length === 0) return { results: fallback, usedModel: false, call: null };
   const call = { model: MODEL, entries: entries.length, status: "no_key", inputTokens: 0, outputTokens: 0, ms: 0, error: null };
-  if (!client) return { clues: fallback, usedModel: false, call };
+  if (!client) return { results: fallback, usedModel: false, call };
   const started = Date.now();
 
   const input = entries.map((e, i) => ({ id: i, category: e.label, answer: e.text }));
@@ -87,16 +113,24 @@ export async function normalizeEntries(playerName, entries) {
     if (response.stop_reason === "refusal" || !response.parsed_output) {
       call.status = "refused";
       call.error = response.stop_reason === "refusal" ? "Declined by the model" : `No usable output (${response.stop_reason})`;
-      return { clues: fallback, usedModel: false, call };
+      return { results: fallback, usedModel: false, call };
     }
 
-    const byId = new Map(response.parsed_output.clues.map((c) => [c.id, c.clue]));
-    const clues = entries.map((_, i) => {
-      const cleaned = basicClean(byId.get(i) || "");
-      return cleaned || fallback[i];
+    const byId = new Map(response.parsed_output.items.map((it) => [it.id, it.parts]));
+    const results = entries.map((e, i) => {
+      const parts = (byId.get(i) || [])
+        .map((p) => ({ text: String(p.answer || "").replace(/\s+/g, " ").trim().slice(0, LIMITS.maxChars), clue: basicClean(p.clue) }))
+        .filter((p) => p.text && p.clue);
+      // A list typed one per line (or with semicolons or bullets) is several things even if the model kept it whole.
+      if (parts.length <= 1 && fallback[i].parts.length > 1) return fallback[i];
+      if (parts.length <= 1) {
+        // One thing: keep exactly what they typed, with the model's clue.
+        return { parts: [{ text: e.text.replace(/\s+/g, " ").trim(), clue: parts[0]?.clue || fallback[i].parts[0].clue }] };
+      }
+      return { parts };
     });
     call.status = "ok";
-    return { clues, usedModel: true, call };
+    return { results, usedModel: true, call };
   } catch (err) {
     call.ms = Date.now() - started;
     call.status = "error";
@@ -113,6 +147,6 @@ export async function normalizeEntries(playerName, entries) {
       call.error = String(err?.message || err).slice(0, 200);
       console.error("Haiku cleanup skipped:", err?.message || err);
     }
-    return { clues: fallback, usedModel: false, call };
+    return { results: fallback, usedModel: false, call };
   }
 }

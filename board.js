@@ -14,6 +14,8 @@ export function shuffle(list, rand = Math.random) {
  * Every player gets `perPlayer` clues in every category, so each column has
  * players.length * perPlayer rows. For each player, items that have never been
  * played come first, then items that have never been on a board, then the rest.
+ * When every item a player has in a category has been played, their least-played
+ * item comes back, so no one drops out of a column while they have anything there.
  *
  * @param {object} opts
  * @param {{id:number, name:string, teamId:number}[]} opts.players
@@ -24,7 +26,7 @@ export function shuffle(list, rand = Math.random) {
  */
 export function generateBoard({ players, submissions, categories, perPlayer = 1, rand = Math.random }) {
   const clues = [];
-  let rows = Infinity;
+  let rows = 0;
 
   categories.forEach((category, col) => {
     const picked = [];
@@ -39,7 +41,9 @@ export function generateBoard({ players, submissions, categories, perPlayer = 1,
       );
       picked.push(...mine.slice(0, perPlayer).map((s) => ({ s, p })));
     }
-    rows = Math.min(rows, picked.length);
+    // A column is as tall as the players who have something in it. A player with nothing in a category
+    // (say it was added after they submitted) is the only one ever left out of that column.
+    rows = Math.max(rows, picked.length);
     shuffle(picked, rand).forEach(({ s, p }, row) => {
       clues.push({
         category: category.label,
@@ -55,7 +59,7 @@ export function generateBoard({ players, submissions, categories, perPlayer = 1,
     });
   });
 
-  return { rows: Number.isFinite(rows) ? rows : 0, clues };
+  return { rows, clues };
 }
 
 /** A team may pick or guess a clue only if the clue wasn't written by someone on that team. */

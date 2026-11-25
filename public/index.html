@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#8e2c3c" />
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<meta name="theme-color" content="#9b2d30" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="preload" href="/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="/styles.css" />
 <title>Thanksgiving Jeopardy</title>
 </head>
 <body>
 <main class="wrap">
   <section class="hero">
-    <div class="leaf" aria-hidden="true">🍂</div>
-    <h1>Thanksgiving Jeopardy</h1>
-    <p class="muted">Everyone shares a few things they're thankful for, proud of and more. Then the family guesses who said what.</p>
+    <div class="hero-art" id="hero-art"></div>
+    <p class="kicker">The family guessing game</p>
+    <h1 class="title">Thanksgiving <span>Jeopardy</span></h1>
+    <p class="muted lede">Everyone shares a few things they're thankful for, proud of and more. Then the family guesses who said what.</p>
   </section>
 
   <!-- Not in a family yet -->
@@ -67,12 +66,12 @@
     <p class="center muted">Playing as <b id="home-name"></b> · code <span class="code" id="home-code"></span></p>
     <div class="big-actions">
       <a class="action-card" href="/submit">
-        <div class="emoji" aria-hidden="true">✍️</div>
+        <div class="emoji" data-icon="pie"></div>
         <h3>Submit your answers</h3>
         <p class="muted small">Two to five quick answers in each category. Takes about five minutes.</p>
       </a>
       <a class="action-card" href="/host">
-        <div class="emoji" aria-hidden="true">🦃</div>
+        <div class="emoji" data-icon="turkey"></div>
         <h3>Play a game</h3>
         <p class="muted small">Pick teams and play on one shared screen.</p>
       </a>
@@ -87,9 +86,12 @@
 </main>
 
 <script type="module">
-  import { api, getFamily, setFamily, renderTopbar, inviteLink, shareInvite, $, esc, toast } from "/js/app.js";
+  import { api, getFamily, setFamily, renderTopbar, inviteLink, shareInvite, $, $$, esc, toast, icon, fallingLeaves } from "/js/app.js";
 
   renderTopbar();
+  $("#hero-art").innerHTML = icon("cornucopia");
+  $$("[data-icon]").forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+  fallingLeaves(12, { layer: "soft" });
   const params = new URLSearchParams(location.search);
 
   function show(id) {

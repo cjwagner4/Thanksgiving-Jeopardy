@@ -21,7 +21,8 @@ export const LIMITS = {
   hardWordsMax: 15,
   maxChars: 140,
   minTeams: 2,
-  maxTeams: 4,
+  // Any number of teams, from 2 up to one per player.
+  maxTeams: 12,
   minCategories: 1,
   maxCategories: 10,
   maxPlayersPerGame: 12,
@@ -36,6 +37,14 @@ export const TEAM_PRESETS = [
   { name: "Pilgrims", color: "#3F5E4A" },
   { name: "Pumpkins", color: "#D9822B" },
   { name: "Cranberries", color: "#8E2C3C" },
+  { name: "Acorns", color: "#7A5230" },
+  { name: "Harvest Moons", color: "#3F5F78" },
+  { name: "Pie Crusts", color: "#C8962E" },
+  { name: "Plums", color: "#6B3F6E" },
+  { name: "Wishbones", color: "#6B7F4F" },
+  { name: "Maple Leaves", color: "#A23B1C" },
+  { name: "Gravy Boats", color: "#4A3426" },
+  { name: "Corn Cobs", color: "#9E8A1F" },
 ];
 
 export function wordCount(text) {

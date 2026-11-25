@@ -1,4 +1,6 @@
 // Shared helpers for every page.
+import { injectArt, icon } from "/js/art.js";
+export { icon, catIcon, fallingLeaves, leafBurst } from "/js/art.js";
 
 const FAMILY_KEY = "tj.family";
 
@@ -64,10 +66,16 @@ export function renderTopbar() {
   const fam = getFamily();
   const bar = document.createElement("header");
   bar.className = "topbar";
+  injectArt();
   bar.innerHTML = `
-    <a class="brand" href="/"><span class="brand-mark">TJ</span><span class="brand-name">Thanksgiving Jeopardy</span></a>
+    <a class="brand" href="/"><span class="brand-mark">${icon("pumpkin")}</span><span class="brand-name">Thanksgiving <em>Jeopardy</em></span></a>
     ${fam ? `<a class="family-chip" href="/family" title="Family settings"><span class="fam-name">${esc(fam.name)}</span><span class="code">${esc(fam.code)}</span></a>` : ""}`;
   document.querySelector("header.topbar")?.remove();
+  document.querySelector(".garland")?.remove();
+  const garland = document.createElement("div");
+  garland.className = "garland";
+  garland.setAttribute("aria-hidden", "true");
+  document.body.prepend(garland);
   document.body.prepend(bar);
 }
 
