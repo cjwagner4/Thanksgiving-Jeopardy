@@ -81,13 +81,34 @@ async function family(req, _res, next) {
   next();
 }
 
-// The admin page is open unless ADMIN_CODE is set.
+// The admin page stays locked until ADMIN_CODE is set on the server, and then needs that code.
 function admin(req, _res, next) {
   const required = process.env.ADMIN_CODE;
-  if (required && req.get("x-admin-code") !== required) {
-    return next(new HttpError(401, "Admin code required."));
-  }
+  if (!required) return next(new HttpError(403, "Admin is turned off. Set ADMIN_CODE on the server to turn it on."));
+  if (req.get("x-admin-code") !== required) return next(new HttpError(401, "Admin code required."));
   next();
+}
+
+// Rename a family and/or give it a fresh code. Used by the family's own settings and by admin.
+async function updateFamily(id, { name, newCode } = {}) {
+  if (name !== undefined) {
+    const clean = cleanName(name);
+    if (!clean) throw bad("Name can't be empty.");
+    await query("UPDATE families SET name = $1 WHERE id = $2", [clean, id]);
+  }
+  if (newCode) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        await query("UPDATE families SET code = $1 WHERE id = $2", [randomCode(), id]);
+        break;
+      } catch (err) {
+        if (err.code !== "23505") throw err; // unique violation: try another code
+      }
+    }
+  }
+  const { rows } = await query("SELECT id, name, code FROM families WHERE id = $1", [id]);
+  if (!rows.length) throw new HttpError(404, "Family not found.");
+  return rows[0];
 }
 
 app.get("/api/config", (_req, res) => {
@@ -110,6 +131,13 @@ app.post("/api/families/join", async (req, res) => {
 
 app.get("/api/family", family, async (req, res) => {
   res.json({ ...req.family, categories: await familyCategories(req.family.id) });
+});
+
+// A family that's logged in (name + code) can rename itself or get a new code.
+app.patch("/api/family", family, async (req, res) => {
+  const { name, newCode } = req.body || {};
+  const updated = await updateFamily(req.family.id, { name, newCode: Boolean(newCode) });
+  res.json({ ...updated, categories: await familyCategories(updated.id) });
 });
 
 // ---------- Categories (each family has its own) ----------
@@ -171,7 +199,7 @@ app.delete("/api/categories/:id", family, async (req, res) => {
 
 // ---------- Admin ----------
 
-app.get("/api/admin/status", (_req, res) => res.json({ protected: Boolean(process.env.ADMIN_CODE) }));
+app.get("/api/admin/status", (_req, res) => res.json({ enabled: Boolean(process.env.ADMIN_CODE) }));
 
 app.get("/api/admin/families", admin, async (_req, res) => {
   const { rows } = await query(`
@@ -188,25 +216,7 @@ app.post("/api/admin/families", admin, async (req, res) => {
 });
 
 app.patch("/api/admin/families/:id", admin, async (req, res) => {
-  const id = toInt(req.params.id);
-  if (req.body?.name !== undefined) {
-    const name = cleanName(req.body.name);
-    if (!name) throw bad("Name can't be empty.");
-    await query("UPDATE families SET name = $1 WHERE id = $2", [name, id]);
-  }
-  if (req.body?.newCode) {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      try {
-        await query("UPDATE families SET code = $1 WHERE id = $2", [randomCode(), id]);
-        break;
-      } catch (err) {
-        if (err.code !== "23505") throw err; // unique violation: try another code
-      }
-    }
-  }
-  const { rows } = await query("SELECT id, name, code FROM families WHERE id = $1", [id]);
-  if (!rows.length) throw new HttpError(404, "Family not found.");
-  res.json(rows[0]);
+  res.json(await updateFamily(toInt(req.params.id), req.body || {}));
 });
 
 app.delete("/api/admin/families/:id", admin, async (req, res) => {

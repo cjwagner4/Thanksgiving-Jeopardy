@@ -15,6 +15,8 @@
 <main class="wrap">
   <h1 style="margin-top:12px">Admin</h1>
 
+  <p id="disabled" class="card hidden">Admin is turned off. To turn it on, set an ADMIN_CODE variable on the web service in Railway, then come back and enter it here.</p>
+
   <form id="unlock" class="card stack hidden">
     <label for="admin-code">Admin code</label>
     <input id="admin-code" type="password" autocomplete="current-password" required />
@@ -61,7 +63,11 @@
         </li>`).join("") : `<li class="muted">No families yet.</li>`;
       window._fams = fams;
     } catch (err) {
-      if (err.status === 401) {
+      if (err.status === 403) {
+        $("#unlock").classList.add("hidden");
+        $("#panel").classList.add("hidden");
+        $("#disabled").classList.remove("hidden");
+      } else if (err.status === 401) {
         $("#unlock").classList.remove("hidden");
         $("#panel").classList.add("hidden");
         if (adminCode) { $("#unlock-error").textContent = "That code didn't work."; $("#unlock-error").classList.remove("hidden"); }

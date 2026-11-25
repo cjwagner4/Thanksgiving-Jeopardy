@@ -4,13 +4,15 @@ A light, phone-friendly party game. Everyone in the family submits short answers
 
 ## How it plays
 
-1. **Families.** Someone creates a family and gets a four-letter code. Everyone else joins with the family name and code. Submissions, categories and games all belong to one family.
+1. **Families.** Someone creates a family and gets a four-letter code plus an invite link (`/join?family=...&code=...`) that logs people straight in to the submit page. Others can also join with the family name and code. Submissions, categories and games all belong to one family. Once logged in, a family can rename itself, get a new code (which turns off the old code and old links), and edit its categories and players under **Family settings**.
 2. **Submit.** Each person enters their name and 2 to 5 answers per category, aiming for 5 to 10 words each. People can come back under the same name to edit. If an `ANTHROPIC_API_KEY` is set, Claude Haiku tidies each answer into a short third-person clue and strips the writer's name. Without a key the raw text is kept, lightly cleaned, with the writer's name hidden.
 3. **Play.** The host picks 2 to 4 teams and puts up to 12 ready players on them. The board has one column per category and at least one clue from every player in every category (or two each, for 6 players or fewer). Answers that haven't been played yet are used first.
 4. **Guessing.** The team whose turn it is picks a clue and guesses who wrote it. A wrong guess can be stolen by another team. A team can never pick, guess or steal a clue written by one of its own players, so nobody is asked about their own answer.
 5. **Scoring.** Correct guesses earn the clue's value. Wrong guesses lose points only if the host turns on the classic penalty. The host can adjust scores, set whose turn it is and end the game.
 
-Other pages: **Stats** (how many answers are still unplayed, by category and by player), **Family** (code, invite, categories, players) and **Admin** (all families).
+Other pages: **Stats** (how many answers are still unplayed, by category and by player) and **Family settings** (name, code, invite link, categories, players).
+
+**Admin** lives at `/admin` and isn't linked from family screens. It manages every family and stays turned off until `ADMIN_CODE` is set on the server; then it asks for that code.
 
 ## Deploy on Railway
 
@@ -21,7 +23,7 @@ One web service and one Postgres service.
 3. On the web service, set these variables:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (a reference to the database service). **Required.**
    - `ANTHROPIC_API_KEY`: optional. Turns on Haiku cleanup of answers.
-   - `ADMIN_CODE`: optional. If set, the Admin page asks for it. If not, Admin is open.
+   - `ADMIN_CODE`: the password for `/admin`. Admin stays turned off until this is set.
 4. Generate a public domain for the web service.
 
 Tables are created automatically on startup. New families start with seven default categories, which each family can edit.

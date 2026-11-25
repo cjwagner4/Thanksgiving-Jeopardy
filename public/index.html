@@ -54,9 +54,10 @@
   <section id="created" class="card center hidden">
     <h2>Your family code</h2>
     <div class="code-reveal" id="created-code"></div>
-    <p class="muted">Share this code (and the family name, <b id="created-name"></b>) with everyone who's playing.</p>
+    <p class="muted">Send everyone the invite link. It logs them straight in to add their answers. They can also join with the family name, <b id="created-name"></b>, and this code.</p>
+    <p class="small invite-link" id="created-link"></p>
     <div class="row" style="justify-content:center">
-      <button class="btn secondary" id="copy-invite" type="button">Copy invite</button>
+      <button class="btn secondary" id="copy-invite" type="button">Share invite link</button>
       <button class="btn" id="created-continue" type="button">Continue</button>
     </div>
   </section>
@@ -78,16 +79,15 @@
     </div>
     <div class="links">
       <a href="/stats">Stats</a>
-      <a href="/family">Categories and players</a>
+      <a href="/family">Family settings</a>
       <a href="#" id="switch-family">Switch family</a>
     </div>
   </section>
 
-  <p class="center small muted" style="margin-top:40px"><a href="/admin" class="muted">Admin</a></p>
 </main>
 
 <script type="module">
-  import { api, getFamily, setFamily, renderTopbar, $, esc, toast } from "/js/app.js";
+  import { api, getFamily, setFamily, renderTopbar, inviteLink, shareInvite, $, esc, toast } from "/js/app.js";
 
   renderTopbar();
   const params = new URLSearchParams(location.search);
@@ -133,6 +133,7 @@
       setFamily(f);
       $("#created-code").textContent = f.code;
       $("#created-name").textContent = f.name;
+      $("#created-link").textContent = inviteLink(f);
       show("created");
     } catch (err) {
       $("#create-error").textContent = err.message;
@@ -140,12 +141,7 @@
     }
   });
 
-  $("#copy-invite").addEventListener("click", async () => {
-    const f = getFamily();
-    const text = `Join our Thanksgiving Jeopardy! Go to ${location.origin}, choose "Join your family", and enter family name "${f.name}" with code ${f.code}.`;
-    try { await navigator.clipboard.writeText(text); toast("Invite copied"); }
-    catch { toast("Couldn't copy. The code is " + f.code); }
-  });
+  $("#copy-invite").addEventListener("click", () => shareInvite(getFamily()));
   $("#created-continue").addEventListener("click", () => { location.href = "/"; });
 
   $("#switch-family").addEventListener("click", (e) => {

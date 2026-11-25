@@ -284,3 +284,5 @@ input.code-input { text-transform: uppercase; letter-spacing: 0.3em; font-family
 .toast.err { background: var(--err); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.invite-link { word-break: break-all; background: var(--cream, #fbf3e6); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; color: var(--muted); user-select: all; }

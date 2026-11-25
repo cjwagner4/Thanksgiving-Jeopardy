@@ -17,7 +17,13 @@
     <h1 id="fam-name"></h1>
     <p class="muted" style="margin:0">Family code</p>
     <div class="code-reveal" id="fam-code"></div>
-    <button class="btn secondary" id="copy" type="button">Copy invite</button>
+    <p class="small invite-link" id="fam-link"></p>
+    <div class="row" style="justify-content:center">
+      <button class="btn secondary" id="copy" type="button">Share invite link</button>
+      <button class="btn ghost" id="rename" type="button">Rename family</button>
+      <button class="btn ghost" id="new-code" type="button">Get a new code</button>
+    </div>
+    <p class="small muted" style="margin-bottom:0">Anyone with your family name and code can submit, play and change these settings. A new code turns off the old code and old invite links.</p>
   </section>
 
   <section class="card">
@@ -44,7 +50,7 @@
 </main>
 
 <script type="module">
-  import { api, getConfig, renderTopbar, requireFamily, $, esc, toast } from "/js/app.js";
+  import { api, getConfig, renderTopbar, requireFamily, setFamily, inviteLink, shareInvite, $, esc, toast } from "/js/app.js";
 
   renderTopbar();
   const [family, config] = await Promise.all([requireFamily(), getConfig()]);
@@ -52,12 +58,36 @@
   let cats = family.categories;
   let editing = null;
 
-  $("#fam-name").textContent = family.name;
-  $("#fam-code").textContent = family.code;
-  $("#copy").addEventListener("click", async () => {
-    const text = `Join our Thanksgiving Jeopardy! Go to ${location.origin}, choose "Join your family", and enter family name "${family.name}" with code ${family.code}.`;
-    try { await navigator.clipboard.writeText(text); toast("Invite copied"); } catch { toast("Couldn't copy. The code is " + family.code); }
+  function showFamily() {
+    $("#fam-name").textContent = family.name;
+    $("#fam-code").textContent = family.code;
+    $("#fam-link").textContent = inviteLink(family);
+  }
+  showFamily();
+
+  async function updateFamily(body) {
+    const f = await api("/api/family", { method: "PATCH", body });
+    Object.assign(family, { name: f.name, code: f.code });
+    setFamily(f);
+    renderTopbar();
+    showFamily();
+    return f;
+  }
+
+  $("#rename").addEventListener("click", async () => {
+    const name = prompt("Family name", family.name);
+    if (!name || name.trim() === family.name) return;
+    try { await updateFamily({ name }); toast("Renamed. Old invite links stop working, so share the new one."); }
+    catch (err) { toast(err.message, true); }
   });
+
+  $("#new-code").addEventListener("click", async () => {
+    if (!confirm("Get a new family code? The old code stops working, so everyone will need the new one.")) return;
+    try { const f = await updateFamily({ newCode: true }); toast(`New code: ${f.code}`); }
+    catch (err) { toast(err.message, true); }
+  });
+
+  $("#copy").addEventListener("click", () => shareInvite(family));
 
   function renderCats() {
     $("#cats").innerHTML = cats.map((c, i) => editing === c.id ? `

@@ -67,6 +67,7 @@ export function renderTopbar() {
   bar.innerHTML = `
     <a class="brand" href="/"><span class="brand-mark">TJ</span><span class="brand-name">Thanksgiving Jeopardy</span></a>
     ${fam ? `<a class="family-chip" href="/family" title="Family settings"><span class="fam-name">${esc(fam.name)}</span><span class="code">${esc(fam.code)}</span></a>` : ""}`;
+  document.querySelector("header.topbar")?.remove();
   document.body.prepend(bar);
 }
 
@@ -92,4 +93,21 @@ export async function requireFamily() {
     }
     throw err;
   }
+}
+
+/** A link that logs someone straight into this family and opens the submit page. */
+export function inviteLink(fam) {
+  return `${location.origin}/join?family=${encodeURIComponent(fam.name)}&code=${encodeURIComponent(fam.code)}`;
+}
+
+/** Share the invite link with the phone's share sheet, or copy it. */
+export async function shareInvite(fam) {
+  const url = inviteLink(fam);
+  const text = `Join our Thanksgiving Jeopardy and add your answers (family "${fam.name}", code ${fam.code}).`;
+  if (navigator.share) {
+    try { await navigator.share({ title: "Thanksgiving Jeopardy", text, url }); return; }
+    catch (err) { if (err?.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(`${text} ${url}`); toast("Invite link copied"); }
+  catch { toast("Couldn't copy. The link is " + url); }
 }
