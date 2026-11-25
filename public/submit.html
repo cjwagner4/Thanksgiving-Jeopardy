@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>Submit answers · Thanksgiving Jeopardy</title>
+</head>
+<body>
+<main class="wrap">
+  <section id="step-name" class="card stack" style="margin-top:12px">
+    <h1>Your answers</h1>
+    <p class="muted">Your family will see these as clues and try to guess they came from you, so keep them true and a little specific.</p>
+    <form id="name-form" class="stack">
+      <div>
+        <label for="name">Your name</label>
+        <input id="name" type="text" autocomplete="given-name" placeholder="The name your family knows you by" maxlength="40" required />
+        <p class="small muted" style="margin-top:6px">Already submitted? Use the same name to see and edit your answers.</p>
+      </div>
+      <button class="btn block" type="submit">Continue</button>
+    </form>
+  </section>
+
+  <section id="step-entries" class="hidden">
+    <div class="row between" style="margin:12px 0 6px">
+      <h2 style="margin:0">Hi, <span id="who"></span></h2>
+      <button class="btn ghost small" id="change-name" type="button">Not you?</button>
+    </div>
+    <p class="muted small" id="rules"></p>
+    <div class="progress" aria-hidden="true"><span id="progress-bar" style="width:0%"></span></div>
+    <p class="small muted" id="progress-text" style="margin-top:6px"></p>
+    <div id="cats"></div>
+    <div class="sticky-bar">
+      <p id="form-error" class="error hidden" style="margin-bottom:8px"></p>
+      <button class="btn block lg" id="save" type="button">Save my answers</button>
+    </div>
+  </section>
+
+  <section id="step-done" class="hidden">
+    <div class="card center" style="margin-top:12px">
+      <div style="font-size:2rem" aria-hidden="true">🥧</div>
+      <h1>You're all set</h1>
+      <p class="muted" id="done-note"></p>
+      <div class="row" style="justify-content:center">
+        <button class="btn secondary" id="edit-again" type="button">Edit my answers</button>
+        <a class="btn" href="/">Back home</a>
+      </div>
+    </div>
+    <div id="summary"></div>
+  </section>
+</main>
+
+<script type="module">
+  import { api, getConfig, renderTopbar, requireFamily, $, $$, esc, toast, wordCount } from "/js/app.js";
+
+  renderTopbar();
+  const [family, config] = await Promise.all([requireFamily(), getConfig()]);
+  const L = config.limits;
+  const cats = family.categories;
+  let playerName = "";
+  let state = {}; // categoryId -> [text]
+
+  const draftKey = () => `tj.draft.${family.code}.${playerName.toLowerCase()}`;
+  const saveDraft = () => { try { localStorage.setItem(draftKey(), JSON.stringify(state)); } catch {} };
+  const loadDraft = () => { try { return JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch { return null; } };
+  const clearDraft = () => { try { localStorage.removeItem(draftKey()); } catch {} };
+
+  $("#rules").textContent = `Add ${L.minPerCategory} to ${L.maxPerCategory} answers in each category, about ${L.targetWordsMin} to ${L.targetWordsMax} words each.`;
+
+  function show(id) {
+    for (const s of ["step-name", "step-entries", "step-done"]) $("#" + s).classList.toggle("hidden", s !== id);
+    window.scrollTo(0, 0);
+  }
+
+  $("#name-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    playerName = $("#name").value.trim().replace(/\s+/g, " ");
+    if (!playerName) return;
+    const res = await api(`/api/players/lookup?name=${encodeURIComponent(playerName)}`);
+    state = {};
+    for (const c of cats) {
+      const saved = res.found ? (res.entries[c.id] || []).map((x) => x.text) : [];
+      state[c.id] = saved;
+    }
+    if (res.found) playerName = res.player.name;
+    const draft = loadDraft();
+    if (draft) for (const c of cats) if (Array.isArray(draft[c.id]) && draft[c.id].some(Boolean)) state[c.id] = draft[c.id];
+    for (const c of cats) while (state[c.id].length < L.minPerCategory) state[c.id].push("");
+    $("#who").textContent = playerName;
+    renderCats();
+    show("step-entries");
+    if (res.found) toast("Loaded your saved answers");
+  });
+
+  $("#change-name").addEventListener("click", () => show("step-name"));
+
+  function metaFor(text) {
+    const n = wordCount(text);
+    if (!n) return { cls: "", label: "" };
+    if (n > L.hardWordsMax) return { cls: "over", label: `${n} words, too long` };
+    if (n < L.hardWordsMin) return { cls: "over", label: `${n} word, add a little more` };
+    if (n >= L.targetWordsMin && n <= L.targetWordsMax) return { cls: "good", label: `${n} words` };
+    return { cls: "", label: `${n} words` };
+  }
+
+  function catDone(id) {
+    const filled = state[id].filter((t) => t.trim());
+    return filled.length >= L.minPerCategory && filled.every((t) => { const n = wordCount(t); return n >= L.hardWordsMin && n <= L.hardWordsMax; });
+  }
+
+  function renderProgress() {
+    const done = cats.filter((c) => catDone(c.id)).length;
+    $("#progress-bar").style.width = `${Math.round((done / cats.length) * 100)}%`;
+    $("#progress-text").textContent = `${done} of ${cats.length} categories ready`;
+  }
+
+  function renderCats() {
+    $("#cats").innerHTML = cats.map((c) => `
+      <section class="card cat-card" data-cat="${c.id}">
+        <h3><span>${esc(c.label)}</span> <span class="badge" data-badge></span></h3>
+        ${c.prompt ? `<p class="muted small" style="margin:0">${esc(c.prompt)}</p>` : ""}
+        <div data-entries></div>
+        <p class="error hidden" data-error></p>
+        <button class="btn ghost small" type="button" data-add>+ Add another</button>
+      </section>`).join("");
+    for (const c of cats) renderEntries(c);
+    renderProgress();
+  }
+
+  function renderEntries(c) {
+    const card = $(`[data-cat="${c.id}"]`);
+    const list = state[c.id];
+    $("[data-entries]", card).innerHTML = list.map((t, i) => `
+      <div class="entry">
+        <textarea rows="2" maxlength="${L.maxChars}" data-i="${i}" placeholder="${i === 0 && c.example ? "e.g. " + esc(c.example) : ""}" aria-label="${esc(c.label)} answer ${i + 1}">${esc(t)}</textarea>
+        ${list.length > L.minPerCategory ? `<button class="remove" type="button" data-remove="${i}" aria-label="Remove">×</button>` : ""}
+        <div class="entry-meta"><span></span><span data-meta="${i}" class="${metaFor(t).cls}">${metaFor(t).label}</span></div>
+      </div>`).join("");
+    $("[data-add]", card).classList.toggle("hidden", list.length >= L.maxPerCategory);
+    updateBadge(c);
+  }
+
+  function updateBadge(c) {
+    const card = $(`[data-cat="${c.id}"]`);
+    const badge = $("[data-badge]", card);
+    const done = catDone(c.id);
+    badge.textContent = done ? "Ready" : `${state[c.id].filter((t) => t.trim()).length}/${L.minPerCategory}`;
+    badge.className = "badge " + (done ? "ok" : "warn");
+  }
+
+  $("#cats").addEventListener("input", (e) => {
+    const ta = e.target.closest("textarea");
+    if (!ta) return;
+    const card = ta.closest("[data-cat]");
+    const id = Number(card.dataset.cat);
+    const c = cats.find((x) => x.id === id);
+    state[id][Number(ta.dataset.i)] = ta.value;
+    const m = metaFor(ta.value);
+    const meta = $(`[data-meta="${ta.dataset.i}"]`, card);
+    meta.textContent = m.label;
+    meta.className = m.cls;
+    $("[data-error]", card).classList.add("hidden");
+    updateBadge(c);
+    renderProgress();
+    saveDraft();
+  });
+
+  $("#cats").addEventListener("click", (e) => {
+    const card = e.target.closest("[data-cat]");
+    if (!card) return;
+    const id = Number(card.dataset.cat);
+    const c = cats.find((x) => x.id === id);
+    if (e.target.closest("[data-add]")) {
+      if (state[id].length < L.maxPerCategory) state[id].push("");
+      renderEntries(c);
+      const tas = $$("textarea", card);
+      tas[tas.length - 1].focus();
+    } else if (e.target.closest("[data-remove]")) {
+      state[id].splice(Number(e.target.closest("[data-remove]").dataset.remove), 1);
+      renderEntries(c);
+    } else return;
+    renderProgress();
+    saveDraft();
+  });
+
+  $("#save").addEventListener("click", async () => {
+    const btn = $("#save");
+    $("#form-error").classList.add("hidden");
+    $$("[data-error]").forEach((el) => el.classList.add("hidden"));
+    const entries = Object.fromEntries(cats.map((c) => [c.id, state[c.id].map((t) => t.trim()).filter(Boolean)]));
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    try {
+      const res = await api("/api/submissions", { method: "POST", body: { name: playerName, entries } });
+      clearDraft();
+      renderSummary(res);
+      show("step-done");
+    } catch (err) {
+      $("#form-error").textContent = err.message;
+      $("#form-error").classList.remove("hidden");
+      let first = null;
+      for (const [key, msg] of Object.entries(err.details || {})) {
+        const card = $(`[data-cat="${key}"]`);
+        if (!card) continue;
+        const el = $("[data-error]", card);
+        el.textContent = msg;
+        el.classList.remove("hidden");
+        first ||= card;
+      }
+      first?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save my answers";
+    }
+  });
+
+  function renderSummary(res) {
+    $("#done-note").textContent = res.cleanedByAI
+      ? "We tidied your answers into clues. Here's how they'll look on the board."
+      : "Here's how your answers will look on the board.";
+    $("#summary").innerHTML = cats.map((c) => `
+      <section class="card tight">
+        <h3>${esc(c.label)}</h3>
+        ${(res.entries[c.id] || []).map((e) => `<div class="cleaned">${esc(e.clue)}</div>`).join("")}
+      </section>`).join("");
+  }
+
+  $("#edit-again").addEventListener("click", () => { $("#name").value = playerName; $("#name-form").requestSubmit(); });
+</script>
+</body>
+</html>

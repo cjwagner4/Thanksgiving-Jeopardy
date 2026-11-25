@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>Play · Thanksgiving Jeopardy</title>
+</head>
+<body>
+<main class="wrap">
+  <section id="games-card" class="card hidden" style="margin-top:12px">
+    <h2>Your games</h2>
+    <ul class="list" id="games"></ul>
+  </section>
+
+  <section class="card stack" style="margin-top:12px">
+    <h1>New game</h1>
+    <div>
+      <label for="game-name">Game name</label>
+      <input id="game-name" type="text" maxlength="40" />
+    </div>
+
+    <div>
+      <label>Teams</label>
+      <div class="seg" id="team-count" role="group" aria-label="Number of teams"></div>
+    </div>
+    <div id="team-names" class="stack"></div>
+  </section>
+
+  <section class="card">
+    <div class="row between">
+      <h2 style="margin:0">Players</h2>
+      <button class="btn secondary" id="shuffle" type="button">Shuffle teams</button>
+    </div>
+    <p class="muted small" id="player-hint" style="margin-top:6px"></p>
+    <div id="players"></div>
+  </section>
+
+  <section class="card stack">
+    <h2>Board</h2>
+    <div>
+      <label>Clues per player in each category</label>
+      <div class="seg" id="per-player" role="group" aria-label="Clues per player">
+        <button type="button" data-v="1" class="on">One</button>
+        <button type="button" data-v="2">Two</button>
+      </div>
+      <p class="small muted" style="margin-top:6px">Everyone gets at least one clue in every category. Two each only works with 6 players or fewer.</p>
+    </div>
+    <label class="check-row">
+      <input type="checkbox" id="penalty" />
+      Wrong guesses lose points (classic Jeopardy)
+    </label>
+    <p class="muted" id="board-summary"></p>
+    <p class="error hidden" id="start-error"></p>
+    <button class="btn lg block" id="start" type="button">Start the game</button>
+  </section>
+</main>
+
+<script type="module">
+  import { api, getConfig, renderTopbar, requireFamily, $, $$, esc, toast } from "/js/app.js";
+
+  renderTopbar();
+  const [family, config] = await Promise.all([requireFamily(), getConfig()]);
+  const L = config.limits;
+  const presets = config.teamPresets;
+
+  let teamCount = 2;
+  let perPlayer = 1;
+  let teams = presets.slice(0, L.maxTeams).map((p) => ({ ...p }));
+  let roster = [];
+  const assign = new Map(); // playerId -> team index, or -1 for sitting out
+
+  $("#game-name").value = `${family.name} ${new Date().getFullYear()}`;
+
+  // ----- Existing games -----
+  async function loadGames() {
+    const games = await api("/api/games");
+    $("#games-card").classList.toggle("hidden", !games.length);
+    $("#games").innerHTML = games.map((g) => `
+      <li>
+        <div>
+          <a href="/play?id=${g.id}"><b>${esc(g.name)}</b></a>
+          <div class="small muted">${g.status === "finished" ? "Finished" : `${g.played} of ${g.clues} clues played`} · ${new Date(g.created_at).toLocaleDateString()}</div>
+        </div>
+        <div class="row">
+          <a class="btn secondary" href="/play?id=${g.id}">${g.status === "finished" ? "Results" : "Resume"}</a>
+          <button class="btn ghost" data-del="${g.id}" aria-label="Delete game">Delete</button>
+        </div>
+      </li>`).join("");
+  }
+  $("#games").addEventListener("click", async (e) => {
+    const id = e.target.closest("[data-del]")?.dataset.del;
+    if (!id || !confirm("Delete this game? Scores will be lost.")) return;
+    await api(`/api/games/${id}`, { method: "DELETE" });
+    loadGames();
+  });
+
+  // ----- Teams -----
+  function renderTeamCount() {
+    $("#team-count").innerHTML = Array.from({ length: L.maxTeams - L.minTeams + 1 }, (_, i) => i + L.minTeams)
+      .map((n) => `<button type="button" data-n="${n}" class="${n === teamCount ? "on" : ""}">${n}</button>`).join("");
+  }
+  $("#team-count").addEventListener("click", (e) => {
+    const n = Number(e.target.closest("[data-n]")?.dataset.n);
+    if (!n) return;
+    teamCount = n;
+    for (const [pid, t] of assign) if (t >= teamCount) assign.set(pid, t % teamCount);
+    render();
+  });
+
+  function renderTeamNames() {
+    $("#team-names").innerHTML = teams.slice(0, teamCount).map((t, i) => `
+      <div class="row" style="flex-wrap:nowrap">
+        <span class="team-swatch" style="background:${t.color};width:22px;height:22px"></span>
+        <input type="text" data-team="${i}" value="${esc(t.name)}" maxlength="24" aria-label="Team ${i + 1} name" />
+      </div>`).join("");
+  }
+  $("#team-names").addEventListener("input", (e) => {
+    const i = e.target.dataset.team;
+    if (i === undefined) return;
+    teams[Number(i)].name = e.target.value;
+    renderPlayers();
+  });
+
+  // ----- Players -----
+  function renderPlayers() {
+    const ready = roster.filter((p) => p.complete);
+    const waiting = roster.filter((p) => !p.complete);
+    if (!roster.length) {
+      $("#player-hint").innerHTML = `Nobody has submitted yet. Share the family code <span class="code">${esc(family.code)}</span> and have everyone <a href="/submit">submit their answers</a>.`;
+    } else {
+      $("#player-hint").textContent = `Tap a team for each player. Up to ${L.maxPlayersPerGame} players per game.`;
+    }
+    const pill = (p, i, t) => `<button type="button" class="team-pill ${assign.get(p.id) === i ? "on" : ""}" data-p="${p.id}" data-t="${i}" style="${assign.get(p.id) === i ? `background:${t.color}` : ""}">${esc(t.name || "Team " + (i + 1))}</button>`;
+    $("#players").innerHTML = ready.map((p) => `
+      <div class="player-row">
+        <b>${esc(p.name)}</b>
+        <div class="team-pills">
+          ${teams.slice(0, teamCount).map((t, i) => pill(p, i, t)).join("")}
+          <button type="button" class="team-pill ${assign.get(p.id) === -1 ? "on" : ""}" data-p="${p.id}" data-t="-1" style="${assign.get(p.id) === -1 ? "background:#7a6656" : ""}">Sit out</button>
+        </div>
+      </div>`).join("") + waiting.map((p) => `
+      <div class="player-row">
+        <span class="muted">${esc(p.name)}</span>
+        <span class="badge warn">Still submitting</span>
+      </div>`).join("");
+  }
+  $("#players").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-p]");
+    if (!b) return;
+    assign.set(Number(b.dataset.p), Number(b.dataset.t));
+    render();
+  });
+
+  $("#shuffle").addEventListener("click", () => {
+    const playing = roster.filter((p) => p.complete && assign.get(p.id) !== -1).map((p) => p.id);
+    for (let i = playing.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [playing[i], playing[j]] = [playing[j], playing[i]]; }
+    playing.forEach((id, i) => assign.set(id, i % teamCount));
+    render();
+  });
+
+  $("#per-player").addEventListener("click", (e) => {
+    const v = Number(e.target.closest("[data-v]")?.dataset.v);
+    if (!v) return;
+    perPlayer = v;
+    $$("#per-player button").forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === v));
+    renderSummary();
+  });
+
+  function playingIds() {
+    return roster.filter((p) => p.complete && assign.has(p.id) && assign.get(p.id) >= 0 && assign.get(p.id) < teamCount).map((p) => p.id);
+  }
+
+  function problems() {
+    const ids = playingIds();
+    const out = [];
+    if (ids.length > L.maxPlayersPerGame) out.push(`That's ${ids.length} players. A game can have up to ${L.maxPlayersPerGame}; sit some out.`);
+    for (let i = 0; i < teamCount; i++) {
+      if (!ids.some((id) => assign.get(id) === i)) out.push(`${teams[i].name || "Team " + (i + 1)} needs at least one player.`);
+    }
+    if (ids.length * perPlayer > L.maxRows) out.push(`Two clues each only works with ${L.maxRows / 2} players or fewer.`);
+    return out;
+  }
+
+  function renderSummary() {
+    const n = playingIds().length;
+    const rows = n * perPlayer;
+    const cats = family.categories.length;
+    $("#board-summary").textContent = n
+      ? `${cats} categories × ${rows} clues = ${cats * rows} clues on the board.`
+      : "";
+    const p = problems();
+    $("#start").disabled = p.length > 0 || n === 0;
+    $("#start-error").textContent = p[0] || "";
+    $("#start-error").classList.toggle("hidden", !p.length);
+  }
+
+  function render() {
+    renderTeamCount();
+    renderTeamNames();
+    renderPlayers();
+    renderSummary();
+  }
+
+  $("#start").addEventListener("click", async () => {
+    const btn = $("#start");
+    btn.disabled = true;
+    btn.textContent = "Building the board…";
+    try {
+      const ids = playingIds();
+      const body = {
+        name: $("#game-name").value,
+        perPlayer,
+        wrongPenalty: $("#penalty").checked,
+        teams: teams.slice(0, teamCount).map((t, i) => ({ name: t.name, color: t.color, playerIds: ids.filter((id) => assign.get(id) === i) })),
+      };
+      const state = await api("/api/games", { method: "POST", body });
+      location.href = `/play?id=${state.game.id}`;
+    } catch (err) {
+      toast(err.message, true);
+      btn.disabled = false;
+      btn.textContent = "Start the game";
+    }
+  });
+
+  roster = await api("/api/players");
+  // Start with everyone who's ready split evenly, up to the game limit.
+  roster.filter((p) => p.complete).forEach((p, i) => assign.set(p.id, i < L.maxPlayersPerGame ? i % teamCount : -1));
+  render();
+  loadGames();
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+// Shared helpers for every page.
+
+const FAMILY_KEY = "tj.family";
+
+export function getFamily() {
+  try {
+    return JSON.parse(localStorage.getItem(FAMILY_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+export function setFamily(f) {
+  try {
+    if (f) localStorage.setItem(FAMILY_KEY, JSON.stringify({ id: f.id, name: f.name, code: f.code }));
+    else localStorage.removeItem(FAMILY_KEY);
+  } catch {
+    /* private mode: the family just won't be remembered */
+  }
+}
+
+export async function api(path, { method = "GET", body, admin } = {}) {
+  const headers = { "content-type": "application/json" };
+  const fam = getFamily();
+  if (fam?.code) headers["x-family-code"] = fam.code;
+  if (admin) headers["x-admin-code"] = admin;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.details = data.details;
+    throw err;
+  }
+  return data;
+}
+
+let configPromise;
+export function getConfig() {
+  configPromise ||= api("/api/config");
+  return configPromise;
+}
+
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+export function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+export function toast(msg, isError = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (isError ? " err" : "");
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+export const wordCount = (t) => String(t || "").trim().split(/\s+/).filter(Boolean).length;
+
+/** Header with the brand and the current family. */
+export function renderTopbar() {
+  const fam = getFamily();
+  const bar = document.createElement("header");
+  bar.className = "topbar";
+  bar.innerHTML = `
+    <a class="brand" href="/"><span class="brand-mark">TJ</span><span class="brand-name">Thanksgiving Jeopardy</span></a>
+    ${fam ? `<a class="family-chip" href="/family" title="Family settings"><span class="fam-name">${esc(fam.name)}</span><span class="code">${esc(fam.code)}</span></a>` : ""}`;
+  document.body.prepend(bar);
+}
+
+/**
+ * Pages that need a family send people home to join one first.
+ * Also refreshes the stored family in case an admin renamed it or changed its code.
+ */
+export async function requireFamily() {
+  const fam = getFamily();
+  if (!fam) {
+    location.href = "/";
+    return new Promise(() => {});
+  }
+  try {
+    const fresh = await api("/api/family");
+    setFamily(fresh);
+    return fresh;
+  } catch (err) {
+    if (err.status === 401) {
+      setFamily(null);
+      location.href = "/?expired=1";
+      return new Promise(() => {});
+    }
+    throw err;
+  }
+}

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>Game · Thanksgiving Jeopardy</title>
+</head>
+<body class="play-body">
+<main class="wrap wide">
+  <div id="scoreboard" class="scoreboard"></div>
+  <div id="turn" class="turn-banner"></div>
+  <div id="tabs" class="cat-tabs" role="tablist" aria-label="Categories"></div>
+  <div id="board" class="board"></div>
+  <section id="finished" class="winner hidden"></section>
+
+  <details style="margin-top:22px; color:#e9d8bf">
+    <summary style="cursor:pointer">Host tools</summary>
+    <div class="stack" style="margin-top:10px">
+      <p class="small" style="color:#cdb99c">Fix a score, change whose turn it is, or end the game early.</p>
+      <div id="tools"></div>
+      <div class="row">
+        <button class="btn secondary" id="end-game" type="button">End game now</button>
+        <a class="btn secondary" href="/host">All games</a>
+      </div>
+    </div>
+  </details>
+</main>
+
+<div id="overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="clue-text">
+  <div class="clue-card" id="clue-card"></div>
+</div>
+
+<script type="module">
+  import { api, renderTopbar, requireFamily, $, $$, esc, toast } from "/js/app.js";
+
+  renderTopbar();
+  await requireFamily();
+  const gameId = new URLSearchParams(location.search).get("id");
+  if (!gameId) location.href = "/host";
+
+  let S = null; // game state from the server
+  let tab = 0; // phone: which category is showing
+  let open = null; // { clueId, teamId, last }
+
+  const teamById = (id) => S.teams.find((t) => t.id === id);
+  const clueById = (id) => S.clues.find((c) => c.id === id);
+
+  async function load() {
+    S = await api(`/api/games/${gameId}`);
+    render();
+  }
+
+  function render() {
+    document.title = `${S.game.name} · Thanksgiving Jeopardy`;
+    renderScores();
+    renderTools();
+    const done = S.game.status === "finished";
+    $("#finished").classList.toggle("hidden", !done);
+    $("#turn").classList.toggle("hidden", done);
+    if (done) renderFinished();
+    renderBoard(done);
+  }
+
+  function renderScores() {
+    $("#scoreboard").innerHTML = S.teams.map((t) => `
+      <div class="score ${t.id === S.game.currentTeamId && S.game.status !== "finished" ? "turn" : ""}" style="border-left:6px solid ${t.color}">
+        ${t.id === S.game.currentTeamId && S.game.status !== "finished" ? `<span class="turn-tag">Picking</span>` : ""}
+        <div class="tname">${esc(t.name)}</div>
+        <div class="pts">${t.score}</div>
+        <div class="who" title="${esc(t.players.map((p) => p.name).join(", "))}">${esc(t.players.map((p) => p.name).join(", "))}</div>
+      </div>`).join("");
+    const cur = teamById(S.game.currentTeamId);
+    $("#turn").innerHTML = cur ? `<b>${esc(cur.name)}</b>, pick a clue` : "";
+  }
+
+  function renderTools() {
+    $("#tools").innerHTML = S.teams.map((t) => `
+      <div class="row" style="justify-content:space-between; border-bottom:1px solid rgba(255,255,255,0.08); padding:6px 0">
+        <span><span class="team-swatch" style="background:${t.color}"></span> ${esc(t.name)}: <b>${t.score}</b></span>
+        <span class="row">
+          <button class="btn secondary" data-adj="${t.id}" data-d="-100" type="button">−100</button>
+          <button class="btn secondary" data-adj="${t.id}" data-d="100" type="button">+100</button>
+          <button class="btn secondary" data-turn="${t.id}" type="button" ${t.id === S.game.currentTeamId ? "disabled" : ""}>Their turn</button>
+        </span>
+      </div>`).join("");
+  }
+
+  $("#tools").addEventListener("click", async (e) => {
+    const adj = e.target.closest("[data-adj]");
+    const turn = e.target.closest("[data-turn]");
+    try {
+      if (adj) S = await api(`/api/games/${gameId}/score`, { method: "POST", body: { teamId: Number(adj.dataset.adj), delta: Number(adj.dataset.d) } });
+      else if (turn) S = await api(`/api/games/${gameId}/turn`, { method: "POST", body: { teamId: Number(turn.dataset.turn) } });
+      else return;
+      render();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $("#end-game").addEventListener("click", async () => {
+    if (!confirm("End the game now? The team in the lead wins.")) return;
+    S = await api(`/api/games/${gameId}/finish`, { method: "POST" });
+    render();
+  });
+
+  function renderBoard(done) {
+    const cats = S.game.categories;
+    const board = $("#board");
+    board.style.gridTemplateColumns = `repeat(${cats.length}, minmax(0, 1fr))`;
+    const cur = S.game.currentTeamId;
+
+    // Phone tabs show how many clues are left in each category.
+    if (tab >= cats.length) tab = 0;
+    $("#tabs").innerHTML = cats.map((c, i) => {
+      const left = S.clues.filter((x) => x.col === i && !x.used).length;
+      return `<button type="button" role="tab" data-tab="${i}" class="${i === tab ? "on" : ""}">${esc(c)}<span class="left">${left}</span></button>`;
+    }).join("");
+
+    let html = cats.map((c) => `<div class="head">${esc(c)}</div>`).join("");
+    for (let r = 0; r < S.game.rows; r++) {
+      for (let col = 0; col < cats.length; col++) {
+        const clue = S.clues.find((x) => x.col === col && x.row === r);
+        if (!clue) { html += `<div></div>`; continue; }
+        const locked = !clue.used && clue.lockedTeamId === cur;
+        const inProgress = !clue.used && clue.attempts.length > 0;
+        const cls = ["cell", col === tab ? "show" : "", clue.used ? "used" : "", locked && !done ? "locked" : ""].join(" ");
+        const disabled = (clue.used && !done) || (locked && !inProgress && !done) ? "disabled" : "";
+        const label = clue.used ? (done ? "↺" : "") : clue.value;
+        html += `<button class="${cls}" data-clue="${clue.id}" ${disabled} aria-label="${esc(cats[col])} for ${clue.value}${locked ? ", can't pick" : ""}">${label}</button>`;
+      }
+    }
+    board.innerHTML = html;
+  }
+
+  $("#tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (!b) return;
+    tab = Number(b.dataset.tab);
+    renderBoard(S.game.status === "finished");
+  });
+
+  $("#board").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-clue]");
+    if (!b || b.disabled) return;
+    const clue = clueById(Number(b.dataset.clue));
+    if (clue.used) return openReview(clue);
+    // Resume a clue that already had a wrong guess as a steal; otherwise the picking team answers.
+    open = { clueId: clue.id, teamId: clue.attempts.length ? null : S.game.currentTeamId, last: null };
+    renderClue();
+  });
+
+  // ----- Clue overlay -----
+  function stealTeams(clue) {
+    return S.teams.filter((t) => t.id !== clue.lockedTeamId && !clue.attempts.some((a) => a.teamId === t.id));
+  }
+
+  function attemptsLine(clue) {
+    if (!clue.attempts.length) return "";
+    return `<div class="attempts">${clue.attempts.map((a) => `${esc(teamById(a.teamId)?.name)} guessed ${esc(a.guessName)} ${a.correct ? "✓" : "✕"}`).join(" · ")}</div>`;
+  }
+
+  function renderClue() {
+    const clue = clueById(open.clueId);
+    const cat = S.game.categories[clue.col];
+    let body = "";
+
+    if (clue.used) {
+      const won = clue.attempts.find((a) => a.correct);
+      body = `
+        <div class="answer-box">
+          <div>${won ? `${esc(teamById(won.teamId)?.name)} got it! +${clue.value}` : "Nobody got it. It was"}</div>
+          <div class="name">${esc(clue.answer)}</div>
+        </div>
+        ${attemptsLine(clue)}
+        <div class="clue-actions"><button class="btn gold lg" data-act="close" type="button">Back to the board</button></div>`;
+    } else if (open.teamId) {
+      const team = teamById(open.teamId);
+      const already = new Set(clue.attempts.map((a) => a.guessPlayerId));
+      const choices = S.players.filter((p) => p.teamId !== open.teamId);
+      body = `
+        ${open.last && !open.last.correct ? `<div class="answer-box">Not ${esc(open.last.guessName)}.</div>` : ""}
+        <div class="whose-turn"><span class="team-swatch" style="background:${team.color}"></span> ${esc(team.name)}, who wrote this?</div>
+        <div class="guess-grid">
+          ${choices.map((p) => `<button type="button" data-guess="${p.id}" ${already.has(p.id) ? "disabled" : ""}>${esc(p.name)}</button>`).join("")}
+        </div>
+        ${attemptsLine(clue)}
+        <div class="clue-actions">
+          ${clue.attempts.length ? `<button class="btn secondary" data-act="reveal" type="button">Reveal answer</button>` : `<button class="btn secondary" data-act="cancel" type="button">Back</button>`}
+        </div>`;
+    } else {
+      // A wrong guess happened: offer a steal to teams that can still answer.
+      const steal = stealTeams(clue);
+      const last = clue.attempts[clue.attempts.length - 1];
+      body = `
+        <div class="answer-box">Not ${esc(last?.guessName)}${last?.delta ? ` (${last.delta})` : ""}.</div>
+        <div class="whose-turn">Want to steal?</div>
+        <div class="guess-grid">
+          ${steal.map((t) => `<button type="button" data-steal="${t.id}" style="background:${t.color}">${esc(t.name)}</button>`).join("")}
+        </div>
+        ${attemptsLine(clue)}
+        <div class="clue-actions"><button class="btn secondary" data-act="reveal" type="button">Nobody, reveal it</button></div>`;
+    }
+
+    $("#clue-card").innerHTML = `
+      <div class="clue-top"><span>${esc(cat)}</span><span class="val">${clue.value}</span></div>
+      <div class="clue-text" id="clue-text">${esc(clue.text)}</div>
+      <div class="clue-q">Who said it?</div>
+      ${body}`;
+    $("#overlay").classList.remove("hidden");
+  }
+
+  function openReview(clue) {
+    open = { clueId: clue.id, teamId: null, last: null };
+    renderClue();
+  }
+
+  function closeOverlay() {
+    $("#overlay").classList.add("hidden");
+    open = null;
+    render();
+  }
+
+  $("#clue-card").addEventListener("click", async (e) => {
+    const guess = e.target.closest("[data-guess]");
+    const steal = e.target.closest("[data-steal]");
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    try {
+      if (guess) {
+        $$("[data-guess]").forEach((b) => (b.disabled = true));
+        const res = await api(`/api/games/${gameId}/clues/${open.clueId}/guess`, {
+          method: "POST",
+          body: { teamId: open.teamId, playerId: Number(guess.dataset.guess) },
+        });
+        S = res.state;
+        const clue = clueById(open.clueId);
+        open.last = clue.attempts[clue.attempts.length - 1];
+        open.teamId = null;
+        renderScores();
+        renderClue();
+      } else if (steal) {
+        open.teamId = Number(steal.dataset.steal);
+        renderClue();
+      } else if (act === "reveal") {
+        S = await api(`/api/games/${gameId}/clues/${open.clueId}/close`, { method: "POST" });
+        renderScores();
+        renderClue();
+      } else if (act === "cancel" || act === "close") {
+        closeOverlay();
+      }
+    } catch (err) {
+      toast(err.message, true);
+      await load();
+      if (open) renderClue();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !open) return;
+    const clue = clueById(open.clueId);
+    if (clue.used || !clue.attempts.length) closeOverlay();
+  });
+
+  function renderFinished() {
+    const sorted = [...S.teams].sort((a, b) => b.score - a.score);
+    const top = sorted[0]?.score;
+    const winners = sorted.filter((t) => t.score === top);
+    const left = S.clues.filter((c) => !c.used).length;
+    $("#finished").innerHTML = `
+      <div style="font-size:2.4rem" aria-hidden="true">🏆</div>
+      <h1>${winners.length > 1 ? "It's a tie!" : `${esc(winners[0].name)} win!`}</h1>
+      <p>${sorted.map((t) => `${esc(t.name)} ${t.score}`).join(" · ")}</p>
+      ${left ? `<p class="small" style="color:#cdb99c">${left} clue${left === 1 ? "" : "s"} weren't played. They'll show up first next time.</p>` : ""}
+      <p class="small" style="color:#cdb99c">Tap any square to see who wrote it.</p>
+      <div class="row" style="justify-content:center"><a class="btn gold" href="/host">New game</a><a class="btn secondary" href="/stats">Stats</a></div>`;
+  }
+
+  // Unplayed clues on a finished board can still be peeked at; their answers come from a close.
+  $("#board").addEventListener("click", async (e) => {
+    if (S.game.status !== "finished") return;
+    const b = e.target.closest("[data-clue]");
+    if (!b) return;
+    const clue = clueById(Number(b.dataset.clue));
+    if (!clue.used) {
+      e.stopImmediatePropagation();
+      if (!confirm("This clue wasn't played. Reveal who wrote it?")) return;
+      S = await api(`/api/games/${gameId}/clues/${clue.id}/close`, { method: "POST" });
+      openReview(clueById(clue.id));
+    }
+  }, true);
+
+  await load();
+</script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>Family · Thanksgiving Jeopardy</title>
+</head>
+<body>
+<main class="wrap">
+  <section class="card center" style="margin-top:12px">
+    <h1 id="fam-name"></h1>
+    <p class="muted" style="margin:0">Family code</p>
+    <div class="code-reveal" id="fam-code"></div>
+    <button class="btn secondary" id="copy" type="button">Copy invite</button>
+  </section>
+
+  <section class="card">
+    <h2>Categories</h2>
+    <p class="muted small">Everyone answers every category, and each one becomes a column on the board. Removing a category also removes its answers.</p>
+    <ul class="list cat-list" id="cats"></ul>
+    <form id="add-form" class="stack" style="margin-top:12px">
+      <div>
+        <label for="new-label">New category</label>
+        <input id="new-label" type="text" maxlength="30" placeholder="Best Black Friday deal" required />
+      </div>
+      <div>
+        <label for="new-prompt">Hint for people answering (optional)</label>
+        <input id="new-prompt" type="text" maxlength="80" placeholder="The best thing you ever bought on sale" />
+      </div>
+      <button class="btn" type="submit">Add category</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Players</h2>
+    <ul class="list" id="players"></ul>
+  </section>
+</main>
+
+<script type="module">
+  import { api, getConfig, renderTopbar, requireFamily, $, esc, toast } from "/js/app.js";
+
+  renderTopbar();
+  const [family, config] = await Promise.all([requireFamily(), getConfig()]);
+  const L = config.limits;
+  let cats = family.categories;
+  let editing = null;
+
+  $("#fam-name").textContent = family.name;
+  $("#fam-code").textContent = family.code;
+  $("#copy").addEventListener("click", async () => {
+    const text = `Join our Thanksgiving Jeopardy! Go to ${location.origin}, choose "Join your family", and enter family name "${family.name}" with code ${family.code}.`;
+    try { await navigator.clipboard.writeText(text); toast("Invite copied"); } catch { toast("Couldn't copy. The code is " + family.code); }
+  });
+
+  function renderCats() {
+    $("#cats").innerHTML = cats.map((c, i) => editing === c.id ? `
+      <li style="display:block">
+        <form class="stack" data-edit="${c.id}">
+          <input type="text" name="label" value="${esc(c.label)}" maxlength="30" aria-label="Category name" required />
+          <input type="text" name="prompt" value="${esc(c.prompt)}" maxlength="80" aria-label="Hint" placeholder="Hint (optional)" />
+          <div class="row"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-cancel>Cancel</button></div>
+        </form>
+      </li>` : `
+      <li>
+        <div><b>${esc(c.label)}</b>${c.prompt ? `<div class="small muted">${esc(c.prompt)}</div>` : ""}</div>
+        <div class="row cat-tools">
+          <button class="btn ghost" data-move="-1" data-id="${c.id}" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button>
+          <button class="btn ghost" data-move="1" data-id="${c.id}" ${i === cats.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button>
+          <button class="btn ghost" data-editbtn="${c.id}">Edit</button>
+          <button class="btn ghost" data-remove="${c.id}" ${cats.length <= L.minCategories ? "disabled" : ""}>Remove</button>
+        </div>
+      </li>`).join("");
+    $("#add-form").classList.toggle("hidden", cats.length >= L.maxCategories);
+  }
+
+  $("#cats").addEventListener("click", async (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    try {
+      if (t.dataset.editbtn) { editing = Number(t.dataset.editbtn); renderCats(); }
+      else if (t.hasAttribute("data-cancel")) { editing = null; renderCats(); }
+      else if (t.dataset.move) {
+        cats = await api(`/api/categories/${t.dataset.id}`, { method: "PATCH", body: { move: Number(t.dataset.move) } });
+        renderCats();
+      } else if (t.dataset.remove) {
+        const c = cats.find((x) => x.id === Number(t.dataset.remove));
+        if (!confirm(`Remove "${c.label}"? Everyone's answers in it will be deleted.`)) return;
+        cats = await api(`/api/categories/${c.id}`, { method: "DELETE" });
+        renderCats();
+        loadPlayers();
+      }
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $("#cats").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      cats = await api(`/api/categories/${f.dataset.edit}`, { method: "PATCH", body: { label: f.label.value, prompt: f.prompt.value } });
+      editing = null;
+      renderCats();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  $("#add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/categories", { method: "POST", body: { label: $("#new-label").value, prompt: $("#new-prompt").value } });
+      cats = await api("/api/categories");
+      $("#new-label").value = "";
+      $("#new-prompt").value = "";
+      renderCats();
+      loadPlayers();
+      toast("Added. Everyone will need to answer it before their next game.");
+    } catch (err) { toast(err.message, true); }
+  });
+
+  async function loadPlayers() {
+    const players = await api("/api/players");
+    $("#players").innerHTML = players.length ? players.map((p) => {
+      const missing = cats.filter((c) => (p.counts[c.id] || 0) < L.minPerCategory).length;
+      return `
+      <li>
+        <div><b>${esc(p.name)}</b> <span class="badge ${p.complete ? "ok" : "warn"}">${p.complete ? "Ready" : `${missing} categor${missing === 1 ? "y" : "ies"} to go`}</span></div>
+        <button class="btn ghost" data-delp="${p.id}" data-name="${esc(p.name)}">Remove</button>
+      </li>`;
+    }).join("") : `<li class="muted">Nobody has submitted yet.</li>`;
+  }
+
+  $("#players").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-delp]");
+    if (!b || !confirm(`Remove ${b.dataset.name} and all their answers?`)) return;
+    await api(`/api/players/${b.dataset.delp}`, { method: "DELETE" });
+    loadPlayers();
+  });
+
+  renderCats();
+  loadPlayers();
+</script>
+</body>
+</html>

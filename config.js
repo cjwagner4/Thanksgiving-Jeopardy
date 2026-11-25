@@ -1,0 +1,43 @@
+// Game rules in one place, shared with the browser through /api/config.
+
+// Every new family starts with these; each family can add, edit or remove its own.
+export const DEFAULT_CATEGORIES = [
+  { key: "gratitude", label: "Grateful For", prompt: "Something you're thankful for", example: "My sister driving four hours to be here" },
+  { key: "proud", label: "Proud Of", prompt: "Something you're proud of this year", example: "Finally finishing the backyard deck" },
+  { key: "forward", label: "Looking Forward To", prompt: "Something you're looking forward to", example: "Our first trip to Japan next spring" },
+  { key: "dish", label: "Favorite Dish", prompt: "Your must-have Thanksgiving dish", example: "Grandma's sweet potato casserole with marshmallows" },
+  { key: "memory", label: "Thanksgiving Memory", prompt: "A Thanksgiving you'll never forget", example: "The year the turkey caught fire" },
+  { key: "tradition", label: "Family Tradition", prompt: "A tradition you love (or tolerate)", example: "Watching the parade in pajamas" },
+  { key: "hottake", label: "Food Hot Take", prompt: "A controversial food opinion", example: "Canned cranberry sauce beats homemade" },
+];
+
+export const LIMITS = {
+  minPerCategory: 2,
+  maxPerCategory: 5,
+  targetWordsMin: 5,
+  targetWordsMax: 10,
+  // Hard limits are looser than the 5 to 10 word target so "Mashed potatoes" still works.
+  hardWordsMin: 2,
+  hardWordsMax: 15,
+  maxChars: 140,
+  minTeams: 2,
+  maxTeams: 4,
+  minCategories: 1,
+  maxCategories: 10,
+  maxPlayersPerGame: 12,
+  // Each column has one clue per player (or two with small groups), so up to 12 rows.
+  maxRows: 12,
+};
+
+export const POINT_STEP = 100;
+
+export const TEAM_PRESETS = [
+  { name: "Turkeys", color: "#B5542C" },
+  { name: "Pilgrims", color: "#3F5E4A" },
+  { name: "Pumpkins", color: "#D9822B" },
+  { name: "Cranberries", color: "#8E2C3C" },
+];
+
+export function wordCount(text) {
+  return String(text || "").trim().split(/\s+/).filter(Boolean).length;
+}

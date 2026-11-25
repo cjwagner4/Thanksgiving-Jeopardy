@@ -1,0 +1,40 @@
+# Thanksgiving Jeopardy
+
+A light, phone-friendly party game. Everyone in the family submits short answers to a few categories ("Grateful For", "Food Hot Take" and so on). Then teams play a Jeopardy-style board built from those answers, and the question for every clue is: **who wrote this?**
+
+## How it plays
+
+1. **Families.** Someone creates a family and gets a four-letter code. Everyone else joins with the family name and code. Submissions, categories and games all belong to one family.
+2. **Submit.** Each person enters their name and 2 to 5 answers per category, aiming for 5 to 10 words each. People can come back under the same name to edit. If an `ANTHROPIC_API_KEY` is set, Claude Haiku tidies each answer into a short third-person clue and strips the writer's name. Without a key the raw text is kept, lightly cleaned, with the writer's name hidden.
+3. **Play.** The host picks 2 to 4 teams and puts up to 12 ready players on them. The board has one column per category and at least one clue from every player in every category (or two each, for 6 players or fewer). Answers that haven't been played yet are used first.
+4. **Guessing.** The team whose turn it is picks a clue and guesses who wrote it. A wrong guess can be stolen by another team. A team can never pick, guess or steal a clue written by one of its own players, so nobody is asked about their own answer.
+5. **Scoring.** Correct guesses earn the clue's value. Wrong guesses lose points only if the host turns on the classic penalty. The host can adjust scores, set whose turn it is and end the game.
+
+Other pages: **Stats** (how many answers are still unplayed, by category and by player), **Family** (code, invite, categories, players) and **Admin** (all families).
+
+## Deploy on Railway
+
+One web service and one Postgres service.
+
+1. Create a Railway project and add a **PostgreSQL** database.
+2. Add a service from this GitHub repo. Railway detects Node and runs `npm start` (see `railway.json`).
+3. On the web service, set these variables:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (a reference to the database service). **Required.**
+   - `ANTHROPIC_API_KEY`: optional. Turns on Haiku cleanup of answers.
+   - `ADMIN_CODE`: optional. If set, the Admin page asks for it. If not, Admin is open.
+4. Generate a public domain for the web service.
+
+Tables are created automatically on startup. New families start with seven default categories, which each family can edit.
+
+## Run locally
+
+```
+npm install
+DATABASE_URL=postgres://localhost:5432/tj npm start
+```
+
+Then open http://localhost:3000. Run the board tests with `npm test`.
+
+## Stack
+
+Node 22, Express 5, `pg`, plain HTML/CSS/JS (no build step), and `@anthropic-ai/sdk` for the optional cleanup.

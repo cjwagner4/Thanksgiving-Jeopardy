@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>Stats · Thanksgiving Jeopardy</title>
+</head>
+<body>
+<main class="wrap">
+  <h1 style="margin-top:12px">Stats</h1>
+  <p class="muted" id="intro"></p>
+  <div class="stat-row" id="totals"></div>
+
+  <section class="card" style="margin-top:16px">
+    <div class="row between">
+      <h2 style="margin:0">By category</h2>
+      <div class="legend"><span><i style="background:var(--sage)"></i>Played</span><span><i style="background:var(--gold)"></i>Not yet</span></div>
+    </div>
+    <div id="by-cat" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2>By player</h2>
+    <div id="by-player"></div>
+  </section>
+</main>
+
+<script type="module">
+  import { api, renderTopbar, requireFamily, $, esc } from "/js/app.js";
+
+  renderTopbar();
+  await requireFamily();
+  const s = await api("/api/stats");
+
+  $("#intro").textContent = `${s.players} player${s.players === 1 ? "" : "s"} · ${s.games} game${s.games === 1 ? "" : "s"} (${s.finishedGames} finished). An answer counts as played once its clue has been opened and answered.`;
+  $("#totals").innerHTML = [
+    ["Answers submitted", s.total],
+    ["Played", s.played],
+    ["Not played yet", s.unplayed],
+  ].map(([l, n]) => `<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join("");
+
+  const bars = (rows) => rows.length ? rows.map((r) => `
+    <div class="bar-row">
+      <span>${esc(r.label || r.name)}</span>
+      <div class="bar" title="${r.played} played, ${r.unplayed} not yet">
+        <div class="p" style="width:${r.total ? (r.played / r.total) * 100 : 0}%"></div>
+        <div class="u" style="width:${r.total ? (r.unplayed / r.total) * 100 : 0}%"></div>
+      </div>
+      <span class="small muted">${r.unplayed} of ${r.total} left</span>
+    </div>`).join("") : `<p class="muted">Nothing submitted yet.</p>`;
+
+  $("#by-cat").innerHTML = bars(s.byCategory);
+  $("#by-player").innerHTML = bars(s.byPlayer);
+</script>
+</body>
+</html>
