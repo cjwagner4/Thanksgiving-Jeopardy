@@ -119,5 +119,21 @@ export async function migrate() {
     );
     CREATE INDEX IF NOT EXISTS clues_game_idx ON clues(game_id);
     CREATE INDEX IF NOT EXISTS clues_submission_idx ON clues(submission_id);
+
+    CREATE TABLE IF NOT EXISTS ai_calls (
+      id SERIAL PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      family_id INTEGER REFERENCES families(id) ON DELETE SET NULL,
+      family_name TEXT,
+      player_name TEXT,
+      model TEXT,
+      entries INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ai_calls_created_idx ON ai_calls(created_at DESC);
   `);
 }

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#8e2c3c" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦃</text></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+<title>AI usage · Thanksgiving Jeopardy</title>
+</head>
+<body>
+<main class="wrap">
+  <div class="row between" style="margin-top:12px">
+    <h1 style="margin:0">AI usage</h1>
+    <a class="btn secondary" href="/admin">Back to admin</a>
+  </div>
+
+  <p id="locked" class="card hidden"></p>
+
+  <section id="panel" class="hidden">
+    <p class="muted" id="intro"></p>
+    <div class="stat-row" id="totals"></div>
+    <div class="stat-row" id="totals2" style="margin-top:10px"></div>
+
+    <section class="card" style="margin-top:16px">
+      <h2>By family</h2>
+      <div class="table-wrap"><table class="data" id="by-family"></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Last 14 days</h2>
+      <div class="table-wrap"><table class="data" id="by-day"></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Recent calls</h2>
+      <div class="table-wrap"><table class="data" id="recent"></table></div>
+    </section>
+  </section>
+</main>
+
+<script type="module">
+  import { api, renderTopbar, $, esc } from "/js/app.js";
+
+  renderTopbar();
+  const code = sessionStorage.getItem("tj.admin") || "";
+  const n = (x) => Number(x || 0).toLocaleString();
+  const usd = (x) => x >= 0.01 ? `$${x.toFixed(2)}` : x > 0 ? `$${x.toFixed(4)}` : "$0";
+  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const STATUS = { ok: ["Cleaned", "ok"], refused: ["Declined", "warn"], error: ["Failed", "warn"], no_key: ["No key", ""] };
+  const badge = (s) => `<span class="badge ${STATUS[s]?.[1] || ""}">${STATUS[s]?.[0] || esc(s)}</span>`;
+  const stat = (num, label) => `<div class="stat"><div class="n">${num}</div><div class="l">${label}</div></div>`;
+
+  try {
+    const d = await api("/api/admin/ai", { admin: code });
+    const t = d.totals;
+    $("#panel").classList.remove("hidden");
+    $("#intro").textContent = (d.enabled ? "Haiku cleanup is on." : "Haiku cleanup is off because ANTHROPIC_API_KEY isn't set, so answers are kept as typed.")
+      + ` Cost is an estimate at ${d.pricing.model} list prices ($${d.pricing.inputPerMTok} per million input tokens, $${d.pricing.outputPerMTok} per million output tokens).`;
+    $("#totals").innerHTML = stat(n(t.ok), "Successful calls") + stat(n(t.cleaned), "Answers cleaned") + stat(usd(t.cost), "Estimated cost");
+    $("#totals2").innerHTML = stat(n(t.input_tokens + t.output_tokens), "Tokens used") + stat(n(t.refused + t.errors), "Declined or failed") + stat(n(t.no_key), "Skipped, no key");
+
+    const famRows = d.byFamily.map((r) => `<tr><td>${esc(r.family)}</td><td>${n(r.ok)}</td><td>${n(r.cleaned)}</td><td>${n(r.input_tokens + r.output_tokens)}</td><td>${usd(r.cost)}</td></tr>`).join("");
+    $("#by-family").innerHTML = `<tr><th>Family</th><th>Calls</th><th>Answers</th><th>Tokens</th><th>Cost</th></tr>` + (famRows || `<tr><td colspan="5" class="muted">No AI calls yet.</td></tr>`);
+
+    const dayRows = d.byDay.map((r) => `<tr><td>${esc(r.day)}</td><td>${n(r.ok)}</td><td>${n(r.cleaned)}</td><td>${n(r.input_tokens + r.output_tokens)}</td><td>${usd(r.cost)}</td></tr>`).join("");
+    $("#by-day").innerHTML = `<tr><th>Day (UTC)</th><th>Calls</th><th>Answers</th><th>Tokens</th><th>Cost</th></tr>` + (dayRows || `<tr><td colspan="5" class="muted">Nothing in the last 14 days.</td></tr>`);
+
+    const recRows = d.recent.map((r) => `<tr><td>${when(r.created_at)}</td><td>${esc(r.family || "")}<div class="small muted">${esc(r.player_name || "")}</div></td><td>${badge(r.status)}${r.error ? `<div class="small muted">${esc(r.error)}</div>` : ""}</td><td>${n(r.entries)}</td><td style="white-space:nowrap">${n(r.input_tokens)} / ${n(r.output_tokens)}</td><td>${usd(r.cost)}</td></tr>`).join("");
+    $("#recent").innerHTML = `<tr><th>When</th><th>Who</th><th>Result</th><th>Answers</th><th>Tokens in / out</th><th>Cost</th></tr>` + (recRows || `<tr><td colspan="6" class="muted">No AI calls yet.</td></tr>`);
+  } catch (err) {
+    $("#locked").classList.remove("hidden");
+    $("#locked").textContent = err.status === 403
+      ? "Admin is turned off. Set ADMIN_CODE on the web service in Railway to turn it on."
+      : err.status === 401 ? "Unlock the admin page first, then come back here." : err.message;
+  }
+</script>
+</body>
+</html>

@@ -2,7 +2,8 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { query, withTransaction, migrate } from "./db.js";
-import { DEFAULT_CATEGORIES, LIMITS, TEAM_PRESETS, wordCount } from "./config.js";
+import { seedOnStartupIfAsked } from "./seed.js";
+import { DEFAULT_CATEGORIES, LIMITS, TEAM_PRESETS, AI_PRICING, wordCount } from "./config.js";
 import { normalizeEntries, normalizationEnabled } from "./normalize.js";
 import { generateBoard, canTeamPlay, nextTeamId, firstTeamId } from "./board.js";
 
@@ -224,6 +225,56 @@ app.delete("/api/admin/families/:id", admin, async (req, res) => {
   res.status(204).end();
 });
 
+// ---------- AI usage ----------
+
+async function logAiCall(fam, playerName, c) {
+  try {
+    await query(
+      `INSERT INTO ai_calls (family_id, family_name, player_name, model, entries, status, input_tokens, output_tokens, duration_ms, error)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [fam.id, fam.name, playerName, c.model, c.entries, c.status, c.inputTokens, c.outputTokens, c.ms, c.error]
+    );
+  } catch (err) {
+    console.error("Couldn't log AI call:", err.message);
+  }
+}
+
+const costOf = (input, output) => (input * AI_PRICING.inputPerMTok + output * AI_PRICING.outputPerMTok) / 1e6;
+
+app.get("/api/admin/ai", admin, async (_req, res) => {
+  // Every query reads ai_calls as "a", so these names never clash with the families table.
+  const sums = `count(*)::int AS calls,
+      count(*) FILTER (WHERE a.status = 'ok')::int AS ok,
+      count(*) FILTER (WHERE a.status = 'refused')::int AS refused,
+      count(*) FILTER (WHERE a.status = 'error')::int AS errors,
+      count(*) FILTER (WHERE a.status = 'no_key')::int AS no_key,
+      coalesce(sum(a.entries), 0)::int AS entries,
+      coalesce(sum(a.entries) FILTER (WHERE a.status = 'ok'), 0)::int AS cleaned,
+      coalesce(sum(a.input_tokens), 0)::bigint AS input_tokens,
+      coalesce(sum(a.output_tokens), 0)::bigint AS output_tokens,
+      max(a.created_at) AS last_at`;
+  const [{ rows: [totals] }, { rows: byFamily }, { rows: byDay }, { rows: recent }] = await Promise.all([
+    query(`SELECT ${sums}, coalesce(avg(a.duration_ms) FILTER (WHERE a.status = 'ok'), 0)::int AS avg_ms FROM ai_calls a`),
+    query(`SELECT coalesce(f.name, a.family_name, 'Deleted family') AS family, ${sums}
+           FROM ai_calls a LEFT JOIN families f ON f.id = a.family_id
+           GROUP BY 1 ORDER BY input_tokens DESC, calls DESC`),
+    query(`SELECT to_char(date_trunc('day', a.created_at), 'YYYY-MM-DD') AS day, ${sums}
+           FROM ai_calls a WHERE a.created_at > now() - interval '14 days' GROUP BY 1 ORDER BY 1 DESC`),
+    query(`SELECT a.created_at, coalesce(f.name, a.family_name) AS family, a.player_name, a.entries, a.status,
+                  a.input_tokens, a.output_tokens, a.duration_ms, a.error
+           FROM ai_calls a LEFT JOIN families f ON f.id = a.family_id ORDER BY a.created_at DESC LIMIT 50`),
+  ]);
+  const withCost = (r) => ({ ...r, input_tokens: Number(r.input_tokens), output_tokens: Number(r.output_tokens), cost: costOf(Number(r.input_tokens), Number(r.output_tokens)) });
+  res.json({
+    enabled: normalizationEnabled,
+    pricing: AI_PRICING,
+    totals: withCost(totals),
+    byFamily: byFamily.map(withCost),
+    byDay: byDay.map(withCost),
+    recent: recent.map((r) => ({ ...r, cost: costOf(r.input_tokens, r.output_tokens) })),
+  });
+});
+
 // ---------- Players and submissions ----------
 
 async function playersWithCounts(familyId) {
@@ -318,7 +369,8 @@ app.post("/api/submissions", family, async (req, res) => {
     keep = new Map(rows.map((r) => [`${r.category_id}\u0000${r.raw_text}`, r]));
   }
   const fresh = list.filter((e) => !keep.has(`${e.category_id}\u0000${e.text}`));
-  const { clues, usedModel } = await normalizeEntries(name, fresh);
+  const { clues, usedModel, call } = await normalizeEntries(name, fresh);
+  if (call) await logAiCall(req.family, name, call);
   const cleanedFor = new Map(fresh.map((e, i) => [e, clues[i]]));
 
   const result = await withTransaction(async (db) => {
@@ -671,6 +723,7 @@ app.use((err, _req, res, _next) => {
 
 const port = Number(process.env.PORT) || 3000;
 await migrate();
+await seedOnStartupIfAsked();
 app.listen(port, () => {
   console.log(`Thanksgiving Jeopardy is running on port ${port}`);
   console.log(normalizationEnabled ? "Haiku cleanup is on." : "Haiku cleanup is off (no ANTHROPIC_API_KEY).");

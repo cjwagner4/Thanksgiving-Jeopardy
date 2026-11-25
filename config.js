@@ -41,3 +41,6 @@ export const TEAM_PRESETS = [
 export function wordCount(text) {
   return String(text || "").trim().split(/\s+/).filter(Boolean).length;
 }
+
+// Claude Haiku 5.5 list price per million tokens, for prompts of 100K tokens or fewer (ours are tiny).
+export const AI_PRICING = { model: "claude-haiku-5-5", inputPerMTok: 0.1, outputPerMTok: 0.5 };

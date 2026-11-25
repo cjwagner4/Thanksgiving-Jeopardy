@@ -12,6 +12,10 @@ A light, phone-friendly party game. Everyone in the family submits short answers
 
 Other pages: **Stats** (how many answers are still unplayed, by category and by player) and **Family settings** (name, code, invite link, categories, players).
 
+**Test family.** `npm run seed:test` adds "Test Family (Demo)": 10 players who have answered every default category, ready to play, with no AI calls. On Railway, set `SEED_TEST_FAMILY=1` on the web service and it seeds once on the next start (the code and invite path are in the deploy logs); it won't come back if you delete it later.
+
+**AI usage.** Each Haiku cleanup call is logged with its family, tokens and result. Admin has an AI usage page with totals, a per-family breakdown, the last 14 days, recent calls and an estimated cost.
+
 **Admin** lives at `/admin` and isn't linked from family screens. It manages every family and stays turned off until `ADMIN_CODE` is set on the server; then it asks for that code.
 
 ## Deploy on Railway

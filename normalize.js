@@ -55,11 +55,15 @@ Return one clue per input id, using the same ids.`;
  * Normalize a player's entries.
  * @param {string} playerName
  * @param {{label: string, text: string}[]} entries  label is the category name
- * @returns {Promise<{clues: string[], usedModel: boolean}>}
+ * @returns {Promise<{clues: string[], usedModel: boolean, call: object|null}>}
+ *   call describes the attempt for the AI usage log (null when there was nothing to clean).
  */
 export async function normalizeEntries(playerName, entries) {
   const fallback = entries.map((e) => basicClean(hideName(e.text, playerName)));
-  if (!client || entries.length === 0) return { clues: fallback, usedModel: false };
+  if (entries.length === 0) return { clues: fallback, usedModel: false, call: null };
+  const call = { model: MODEL, entries: entries.length, status: "no_key", inputTokens: 0, outputTokens: 0, ms: 0, error: null };
+  if (!client) return { clues: fallback, usedModel: false, call };
+  const started = Date.now();
 
   const input = entries.map((e, i) => ({ id: i, category: e.label, answer: e.text }));
 
@@ -77,8 +81,13 @@ export async function normalizeEntries(playerName, entries) {
       ],
     });
 
+    call.ms = Date.now() - started;
+    call.inputTokens = response.usage?.input_tokens ?? 0;
+    call.outputTokens = response.usage?.output_tokens ?? 0;
     if (response.stop_reason === "refusal" || !response.parsed_output) {
-      return { clues: fallback, usedModel: false };
+      call.status = "refused";
+      call.error = response.stop_reason === "refusal" ? "Declined by the model" : `No usable output (${response.stop_reason})`;
+      return { clues: fallback, usedModel: false, call };
     }
 
     const byId = new Map(response.parsed_output.clues.map((c) => [c.id, c.clue]));
@@ -86,17 +95,24 @@ export async function normalizeEntries(playerName, entries) {
       const cleaned = basicClean(byId.get(i) || "");
       return cleaned || fallback[i];
     });
-    return { clues, usedModel: true };
+    call.status = "ok";
+    return { clues, usedModel: true, call };
   } catch (err) {
+    call.ms = Date.now() - started;
+    call.status = "error";
     if (err instanceof Anthropic.AuthenticationError) {
+      call.error = "API key was rejected";
       console.error("Haiku cleanup skipped: ANTHROPIC_API_KEY was rejected.");
     } else if (err instanceof Anthropic.RateLimitError) {
+      call.error = "Rate limited";
       console.error("Haiku cleanup skipped: rate limited.");
     } else if (err instanceof Anthropic.APIError) {
+      call.error = `API error ${err.status}`;
       console.error(`Haiku cleanup skipped: API error ${err.status}: ${err.message}`);
     } else {
+      call.error = String(err?.message || err).slice(0, 200);
       console.error("Haiku cleanup skipped:", err?.message || err);
     }
-    return { clues: fallback, usedModel: false };
+    return { clues: fallback, usedModel: false, call };
   }
 }
