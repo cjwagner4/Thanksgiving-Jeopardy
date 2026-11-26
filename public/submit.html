@@ -68,7 +68,7 @@
   const loadDraft = () => { try { return JSON.parse(localStorage.getItem(draftKey()) || "null"); } catch { return null; } };
   const clearDraft = () => { try { localStorage.removeItem(draftKey()); } catch {} };
 
-  $("#rules").innerHTML = `Add ${L.minPerCategory} to ${L.maxPerCategory} answers in each category, about ${L.targetWordsMin} to ${L.targetWordsMax} words each. <b>One thing per box</b>: tap "Add another" for the next one.`;
+  $("#rules").innerHTML = `Add ${L.minPerCategory} to ${L.maxPerCategory} answers in each category. <b>One thing per box</b>, a few words is perfect; tap "Add another" for the next one.`;
 
   function show(id) {
     for (const s of ["step-name", "step-entries", "step-done"]) $("#" + s).classList.toggle("hidden", s !== id);
@@ -103,15 +103,14 @@
     const n = wordCount(text);
     if (!n) return { cls: "", label: "" };
     if (looksLikeList(text)) return { cls: "warn-list", label: "One thing per box. We'll split this up." };
-    if (n > L.hardWordsMax) return { cls: "over", label: `${n} words, too long` };
-    if (n < L.hardWordsMin) return { cls: "over", label: `${n} word, add a little more` };
+    if (n > L.hardWordsMax) return { cls: "", label: `${n} words, we'll shorten the clue` };
     if (n >= L.targetWordsMin && n <= L.targetWordsMax) return { cls: "good", label: `${n} words` };
     return { cls: "", label: `${n} words` };
   }
 
   function catDone(id) {
     const filled = state[id].filter((t) => t.trim());
-    return filled.length >= L.minPerCategory && filled.every((t) => { const n = wordCount(t); return n >= L.hardWordsMin && n <= L.hardWordsMax; });
+    return filled.length >= L.minPerCategory;
   }
 
   function renderProgress() {
@@ -193,6 +192,21 @@
     const btn = $("#save");
     $("#form-error").classList.add("hidden");
     $$("[data-error]").forEach((el) => el.classList.add("hidden"));
+    // Catch a short category here, next to the button, instead of after a round trip.
+    const short = cats.filter((c) => !catDone(c.id));
+    if (short.length) {
+      for (const c of short) {
+        const card = $(`[data-cat="${c.id}"]`);
+        const need = L.minPerCategory - state[c.id].filter((t) => t.trim()).length;
+        $("[data-error]", card).textContent = `Add ${need} more answer${need === 1 ? "" : "s"} here.`;
+        $("[data-error]", card).classList.remove("hidden");
+      }
+      const names = short.map((c) => c.label);
+      $("#form-error").textContent = `Almost there. ${names.length === 1 ? names[0] + " needs" : names.slice(0, -1).join(", ") + " and " + names.at(-1) + " need"} at least ${L.minPerCategory} answers.`;
+      $("#form-error").classList.remove("hidden");
+      $(`[data-cat="${short[0].id}"]`).scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     const entries = Object.fromEntries(cats.map((c) => [c.id, state[c.id].map((t) => t.trim()).filter(Boolean)]));
     btn.disabled = true;
     btn.textContent = "Saving…";

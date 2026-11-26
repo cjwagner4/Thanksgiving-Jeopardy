@@ -339,13 +339,8 @@ function validateEntries(body, cats) {
       errors[key] = `Add at least ${LIMITS.minPerCategory}.`;
     } else if (items.length > LIMITS.maxPerCategory) {
       errors[key] = `No more than ${LIMITS.maxPerCategory}.`;
-    } else {
-      for (const t of items) {
-        const wc = Math.max(...heuristicSplit(t).map(wordCount));
-        if (wordCount(t) < LIMITS.hardWordsMin) errors[key] = `Use at least ${LIMITS.hardWordsMin} words per answer.`;
-        else if (wc > LIMITS.hardWordsMax || t.length > LIMITS.maxChars)
-          errors[key] = `Keep each answer under ${LIMITS.hardWordsMax} words.`;
-      }
+    } else if (items.some((t) => t.length > LIMITS.maxChars)) {
+      errors[key] = `Keep each answer under ${LIMITS.maxChars} characters.`;
     }
     items.forEach((text, position) => list.push({ category_id: key, label: cat.label, text, position }));
   }
@@ -355,7 +350,12 @@ function validateEntries(body, cats) {
 app.post("/api/submissions", family, async (req, res) => {
   const cats = await familyCategories(req.family.id);
   const { name, list, errors } = validateEntries(req.body, cats);
-  if (Object.keys(errors).length) throw bad("Some answers need another look.", errors);
+  if (Object.keys(errors).length) {
+    // Reasons only, never the answers themselves, so a failed save can be diagnosed from the logs.
+    const why = Object.entries(errors).map(([k, v]) => `${cats.find((c) => String(c.id) === String(k))?.label || k}: ${v}`);
+    console.log(`Submission not saved (${req.family.name}): ${why.join("; ")}`);
+    throw bad("Some answers need another look.", errors);
+  }
 
   const key = nameKey(name);
   const { rows: existingPlayer } = await query(

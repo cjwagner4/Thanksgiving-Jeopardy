@@ -16,8 +16,9 @@ export const LIMITS = {
   maxPerCategory: 5,
   targetWordsMin: 5,
   targetWordsMax: 10,
-  // Hard limits are looser than the 5 to 10 word target so "Mashed potatoes" still works.
-  hardWordsMin: 2,
+  // One word is fine ("Coffee"): each box holds one thing. Longer answers are never rejected;
+  // a clue is trimmed to hardWordsMax words, and maxChars is the only hard cap.
+  hardWordsMin: 1,
   hardWordsMax: 15,
   maxChars: 140,
   minTeams: 2,
