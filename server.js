@@ -335,9 +335,8 @@ function validateEntries(body, cats) {
     const items = raw
       .map((t) => String(t || "").split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n"))
       .filter(Boolean);
-    if (items.length < LIMITS.minPerCategory) {
-      errors[key] = `Add at least ${LIMITS.minPerCategory}.`;
-    } else if (items.length > LIMITS.maxPerCategory) {
+    // A short category still saves; the player just isn't ready to play until it has enough.
+    if (items.length > LIMITS.maxPerCategory) {
       errors[key] = `No more than ${LIMITS.maxPerCategory}.`;
     } else if (items.some((t) => t.length > LIMITS.maxChars)) {
       errors[key] = `Keep each answer under ${LIMITS.maxChars} characters.`;
@@ -345,6 +344,16 @@ function validateEntries(body, cats) {
     items.forEach((text, position) => list.push({ category_id: key, label: cat.label, text, position }));
   }
   return { name, list, errors };
+}
+
+// How many more answers each category needs before this player is ready to play.
+function shortAfter(entries, cats) {
+  const out = {};
+  for (const c of cats) {
+    const need = LIMITS.minPerCategory - (entries?.[c.id]?.length || 0);
+    if (need > 0) out[c.id] = need;
+  }
+  return out;
 }
 
 app.post("/api/submissions", family, async (req, res) => {
@@ -356,6 +365,7 @@ app.post("/api/submissions", family, async (req, res) => {
     console.log(`Submission not saved (${req.family.name}): ${why.join("; ")}`);
     throw bad("Some answers need another look.", errors);
   }
+  if (!list.length) throw bad("Add at least one answer before saving.");
 
   const key = nameKey(name);
   const { rows: existingPlayer } = await query(
@@ -431,7 +441,7 @@ app.post("/api/submissions", family, async (req, res) => {
     return { playerId, entries: await entriesFor(playerId, db) };
   });
 
-  res.status(201).json({ player: { id: result.playerId, name }, entries: result.entries, cleanedByAI: usedModel, splits, dropped });
+  res.status(201).json({ player: { id: result.playerId, name }, entries: result.entries, cleanedByAI: usedModel, splits, dropped, short: shortAfter(result.entries, cats) });
 });
 
 app.delete("/api/players/:id", family, async (req, res) => {

@@ -42,7 +42,7 @@
   <section id="step-done" class="hidden">
     <div class="card center" style="margin-top:12px">
       <div class="done-art" id="done-art"></div>
-      <h1>You're all set</h1>
+      <h1 id="done-title">You're all set</h1>
       <p class="muted" id="done-note"></p>
       <div class="row" style="justify-content:center">
         <button class="btn secondary" id="edit-again" type="button">Edit my answers</button>
@@ -192,19 +192,9 @@
     const btn = $("#save");
     $("#form-error").classList.add("hidden");
     $$("[data-error]").forEach((el) => el.classList.add("hidden"));
-    // Catch a short category here, next to the button, instead of after a round trip.
-    const short = cats.filter((c) => !catDone(c.id));
-    if (short.length) {
-      for (const c of short) {
-        const card = $(`[data-cat="${c.id}"]`);
-        const need = L.minPerCategory - state[c.id].filter((t) => t.trim()).length;
-        $("[data-error]", card).textContent = `Add ${need} more answer${need === 1 ? "" : "s"} here.`;
-        $("[data-error]", card).classList.remove("hidden");
-      }
-      const names = short.map((c) => c.label);
-      $("#form-error").textContent = `Almost there. ${names.length === 1 ? names[0] + " needs" : names.slice(0, -1).join(", ") + " and " + names.at(-1) + " need"} at least ${L.minPerCategory} answers.`;
+    if (!cats.some((c) => state[c.id].some((t) => t.trim()))) {
+      $("#form-error").textContent = "Add at least one answer before saving.";
       $("#form-error").classList.remove("hidden");
-      $(`[data-cat="${short[0].id}"]`).scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     const entries = Object.fromEntries(cats.map((c) => [c.id, state[c.id].map((t) => t.trim()).filter(Boolean)]));
@@ -237,10 +227,14 @@
   });
 
   function renderSummary(res) {
-    $("#done-note").textContent = res.cleanedByAI
-      ? "We tidied your answers into clues. Here's how they'll look on the board."
-      : "Here's how your answers will look on the board.";
     const catName = (id) => cats.find((c) => c.id === Number(id))?.label || "";
+    const short = Object.entries(res.short || {});
+    $("#done-title").textContent = short.length ? "Saved! A few more to go" : "You're all set";
+    $("#done-note").textContent = short.length
+      ? `Your answers are saved. To play, add ${short.map(([id, n]) => `${n} more in ${catName(id)}`).join(", ")}. Tap Edit my answers.`
+      : res.cleanedByAI
+        ? "We tidied your answers into clues. Here's how they'll look on the board."
+        : "Here's how your answers will look on the board.";
     const notes = (res.splits || []).map((s) => `<li>In ${esc(catName(s.category_id))}, "${esc(s.from)}" became ${s.into.length} answers.</li>`);
     for (const [id, n] of Object.entries(res.dropped || {})) {
       notes.push(`<li>${esc(catName(id))} had more than ${L.maxPerCategory} after splitting, so the last ${n} ${n === 1 ? "was" : "were"} left out. Edit to swap one in.</li>`);
